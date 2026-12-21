@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jumpstarter-driver-benchpod"
-version = "0.2.0"
+version = "0.3.0"
 description = "Jumpstarter driver for the EmbeddedCI BenchPod: power, UART console, flashing and analog/logic instruments"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Software Development :: Testing",
 ]
 dependencies = [
-    "embeddedci>=4.2,<5",
+    "embeddedci[cloud,discovery]>=4.2,<5",
     "jumpstarter>=0.9,<0.11",
     "jumpstarter-driver-composite>=0.9,<0.11",
     "jumpstarter-driver-power>=0.9,<0.11",

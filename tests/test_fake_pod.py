@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+import anyio
 import pytest
 
 from jumpstarter_driver_benchpod.driver import BenchPod
@@ -125,8 +126,8 @@ class FakePod:
             self.levels[la] = level
         return SimpleNamespace(read=lambda: self.levels.get(la, 1))
 
-    def release_gpio(self, la):
-        self._log("release_gpio", la)
+    def release_gpio(self, *las):
+        self._log("release_gpio", *las)
 
     def reset_target(self, pulse=0.1):
         self._log("reset_target", pulse)
@@ -202,10 +203,58 @@ def test_lease_end_closes_console(served):
     assert fake.uart.closed and serial._session is None
 
 
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+@pytest.mark.anyio
+async def test_cancelled_console_is_closed(anyio_backend):
+    """A client that goes away cancels the stream; the pod's UART must be freed all the same."""
+    fake = FakePod()
+    drv = BenchPod(connection="fake", can=False)
+    drv.pod.get = lambda: fake
+    serial = drv.children["serial"]
+    opened = anyio.Event()
+
+    async def use():
+        async with serial.connect():
+            opened.set()
+            await anyio.sleep_forever()
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(use)
+        await opened.wait()
+        tg.cancel_scope.cancel()
+    assert fake.uart.closed and serial._session is None
+
+
+def test_lease_end_stops_outputs(served):
+    client, fake, drv = served
+    client.instrument.generate("sine", freq_hz=1000.0, amplitude=1.0)
+    client.instrument.gpio_write(7, 1)
+    client.instrument.gpio_write(8, 1)
+    client.instrument.gpio_release(8)
+    fake.calls.clear()
+    drv.pod.close()  # what the lease end does
+    assert fake.calls == [("dac_stop",), ("release_gpio", 7), ("close",)]
+
+
+def test_lease_end_leaves_other_outputs_alone(served):
+    """Nothing started, or stopped by the client: the lease end sends the pod nothing extra."""
+    client, fake, drv = served
+    client.instrument.generate("sine", freq_hz=1000.0, amplitude=1.0)
+    client.instrument.dac_stop()
+    fake.calls.clear()
+    drv.pod.close()
+    assert fake.calls == [("close",)]
+
+
+def test_status_does_not_shadow_jumpstarters(served):
+    client, _, _ = served
+    assert "status" not in type(client.instrument).__dict__
+
+
 def test_instrument(served):
     client, fake, _ = served
     inst = client.instrument
-    assert inst.status()["version"] == "4.2.0"
+    assert inst.pod_status()["version"] == "4.2.0"
     reading = inst.adc_read()
     assert reading["voltage"] == 1.25 and "raw" not in reading
     adc = inst.capture_adc(samples=8)

@@ -116,6 +116,6 @@ def test_pod_reports_busy_to_other_clients(pod):
     from embeddedci import benchpod
     from embeddedci.benchpod.errors import DeviceBusyError
 
-    pod.instrument.status()  # make sure the driver holds its connection (and the pod's lease)
+    pod.instrument.pod_status()  # make sure the driver holds its connection (and the pod's lease)
     with pytest.raises(DeviceBusyError):
         benchpod.BenchPod(connection, lease_wait=0)

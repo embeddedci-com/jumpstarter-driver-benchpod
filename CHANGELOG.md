@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+- Changed: `instrument.status()` is now `instrument.pod_status()`. The old name hid Jumpstarter's own
+  `status` property. `j benchpod instrument status` is unchanged.
+- Fixed: the console's UART session is closed when a client is cut off, not only when it closes the
+  stream itself.
+- Fixed: when a lease ends, a waveform started with `generate` is stopped and claimed GPIO pins are
+  released.
+- Fixed: cloud (`embeddedci:<device>`) and pod-name (mDNS) connections work from a plain install; the
+  packages they need are now dependencies.
+- Tested against a fake pod and the BenchPod simulator; not yet rerun on a real board.
+- README: the OpenOCD version flashing needs, and how a cloud connection signs in.
+
 ## 0.2.0
 
 - Works with Jumpstarter 0.9 and 0.10; CI tests both.

@@ -57,10 +57,6 @@ class BenchPodCanBus(can.BusABC):
             with contextlib.suppress(Exception):  # the connection may already be gone
                 bus.close()
 
-    def forget(self) -> None:
-        """Drop the port without talking to the pod (its connection is already closed)."""
-        self._sdk_bus = None
-
     # -- python-can ----------------------------------------------------------
     def send(self, msg: can.Message, timeout: float | None = None) -> None:
         if msg.is_error_frame:

@@ -1,4 +1,4 @@
-"""Client for the BenchPod-specific instrument driver (``client.benchpod.instrument``)."""
+"""Clients for the BenchPod-specific drivers: ``instrument``, and the pod's extras on ``can``."""
 
 from __future__ import annotations
 
@@ -23,9 +23,12 @@ class BenchPodInstrumentClient(DriverClient):
     wiring profile (``"READY"``, ``"uart_rx"``).
     """
 
-    def status(self) -> dict[str, Any]:
-        """The pod's status: firmware, capabilities, I/O voltage, open sessions."""
-        return self.call("status")
+    def pod_status(self) -> dict[str, Any]:
+        """The pod's status: firmware, capabilities, I/O voltage, open sessions.
+
+        Not ``status``: that is Jumpstarter's own property, the exporter's status.
+        """
+        return self.call("pod_status")
 
     def power_status(self) -> dict[str, Any]:
         """Bus voltage and current of the monitored supplies."""
@@ -56,14 +59,14 @@ class BenchPodInstrumentClient(DriverClient):
 
     def generate(self, waveform: str = "sine", *, freq_hz: float, amplitude: float,
                  offset: float | None = None, dac_path: str | None = None) -> None:
-        """Play a sine/square/sawtooth on a DAC output path until :meth:`dac_stop`."""
+        """Play a sine/square/sawtooth on a DAC output path until :meth:`dac_stop` or the lease ends."""
         self.call("generate", waveform, freq_hz, amplitude, offset, dac_path)
 
     def dac_stop(self) -> None:
         self.call("dac_stop")
 
     def gpio_write(self, la: int | str, level: int) -> None:
-        """Drive an LA channel as a push-pull output."""
+        """Drive an LA channel as a push-pull output until :meth:`gpio_release` or the lease ends."""
         self.call("gpio_write", la, level)
 
     def gpio_read(self, la: int | str) -> int:
@@ -86,7 +89,7 @@ class BenchPodInstrumentClient(DriverClient):
         @base.command()
         def status():
             """Show the pod's status"""
-            click.echo(json.dumps(self.status(), indent=2))
+            click.echo(json.dumps(self.pod_status(), indent=2))
 
         @base.command("adc-read")
         @click.option("--source", default="ext", show_default=True)
@@ -115,8 +118,6 @@ class BenchPodInstrumentClient(DriverClient):
             self.reset_target(pulse)
 
         return base
-
-
 
 
 @_pyd_dataclass(kw_only=True)

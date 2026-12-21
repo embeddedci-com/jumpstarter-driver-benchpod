@@ -20,7 +20,7 @@ jobs:
           python-version: "3.12"
       - name: Lint (the ruff version and rules Jumpstarter uses) and spelling
         run: |
-          pip install ruff==0.17.6 typos
+          pip install ruff==0.17.8 typos
           ruff check src tests examples
           typos src tests examples README.md
 

@@ -11,7 +11,7 @@ Jumpstarter against a real BenchPod.
   with an MCP2515 CAN node on the pod's CAN bus.
 - **Software:** Jumpstarter 0.10.0rc4 (local and cloud runs) and 0.9.0 (direct and distributed
   runs), embeddedci SDK 4.2.0, Python 3.12, macOS exporter host.
-- **Date:** 2026-12-21.
+- **Date:** 2026-12-21, with driver 0.2.0.
 
 | Test | What it checks |
 |---|---|

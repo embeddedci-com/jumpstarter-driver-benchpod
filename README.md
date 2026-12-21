@@ -25,6 +25,18 @@ Status: early release. Works with Jumpstarter 0.9 and 0.10 (tested against 0.10.
 pip install jumpstarter-driver-benchpod
 ```
 
+**OpenOCD, for flashing.** The `flasher` runs OpenOCD on the exporter host and needs its CMSIS-DAP
+TCP backend, which is newer than OpenOCD 0.12.0: the `apt` and `brew` packages are too old. Install
+[xPack OpenOCD](https://github.com/xpack-dev-tools/openocd-xpack/releases) and put its `bin`
+directory on the exporter's `PATH`. This must run without an error:
+
+```bash
+openocd -c "adapter driver cmsis-dap" -c "cmsis-dap backend tcp" -c "exit"
+```
+
+**Cloud connections** (`embeddedci:<device>`) sign in with `benchpod login` on the exporter host or
+an API key in `BENCHPOD_API_KEY`.
+
 ## Exporter configuration
 
 ```yaml
@@ -94,6 +106,9 @@ From a `jmp shell`: `j benchpod power on`, `j benchpod serial pipe`,
 The driver connects to the pod when a client first uses it and disconnects when the lease
 ends. While connected it holds the pod's own lease, so the BenchPod web app, the EmbeddedCI cloud
 and other SDK users see the pod as busy instead of driving it at the same time.
+
+When the lease ends the driver closes the console and the CAN port, stops a waveform it started and
+releases the GPIO pins it claimed. Target power stays as the client left it.
 
 ## Testing
 

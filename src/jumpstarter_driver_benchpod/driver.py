@@ -23,9 +23,9 @@ from array import array
 from collections.abc import Generator
 from contextlib import asynccontextmanager
 from dataclasses import field
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
-from anyio import EndOfStream, to_thread
+from anyio import CancelScope, EndOfStream, to_thread
 from anyio.abc import ObjectStream
 from jumpstarter_driver_can.driver import Can
 from jumpstarter_driver_opendal.driver import FlasherInterface
@@ -107,6 +107,9 @@ class BenchPod(Driver):
         serial = self.children["serial"]
         if isinstance(serial, BenchPodSerial):
             self.pod.on_close.append(serial._close_session)
+        instrument = self.children["instrument"]
+        if isinstance(instrument, BenchPodInstrument):
+            self.pod.on_close.append(instrument._stop_outputs)
 
     def reset(self):
         super().reset()
@@ -179,7 +182,9 @@ class _UartStream(ObjectStream[bytes]):
         pass
 
     async def aclose(self) -> None:
-        await to_thread.run_sync(self._session.close)
+        # Shielded: a cancelled client must still free the pod's UART.
+        with CancelScope(shield=True):
+            await to_thread.run_sync(self._session.close)
 
 
 @dataclass(kw_only=True, config=_ARBITRARY)
@@ -221,9 +226,11 @@ class BenchPodSerial(_PodChild):
             async with _UartStream(session) as stream:
                 yield stream
         finally:
-            # Whether or not the stream was closed cleanly, the session ends with it.
+            # Whether or not the stream was closed cleanly, the session ends with it. Shielded,
+            # since a client that goes away cancels this and the pod's UART must still be freed.
             if self._session is session:
-                await to_thread.run_sync(self._close_session)
+                with CancelScope(shield=True):
+                    await to_thread.run_sync(self._close_session)
 
     @export
     def close(self) -> None:
@@ -326,7 +333,7 @@ class BenchPodCan(Can, _PodChild):
     @export
     def term_set(self, on: bool) -> None:
         """Switch the pod's 120 Ohm termination in or out (also while the port is closed)."""
-        self.bus.term = bool(on)
+        cast(BenchPodCanBus, self.bus).term = bool(on)
         self._call(lambda bp: bp.can_term(bool(on)))
 
     @export
@@ -337,14 +344,32 @@ class BenchPodCan(Can, _PodChild):
 
 @dataclass(kw_only=True, config=_ARBITRARY)
 class BenchPodInstrument(_PodChild):
-    """What only a BenchPod has: analog in and out, the logic analyzer, GPIO and target reset."""
+    """What only a BenchPod has: analog in and out, the logic analyzer, GPIO and target reset.
+
+    The pod keeps a waveform playing and GPIO pins claimed after a client disconnects, so what
+    this driver started is stopped when the lease ends.
+    """
+
+    _dac_started: bool = field(default=False, init=False, repr=False)
+    _gpio_claimed: set[int | str] = field(default_factory=set, init=False, repr=False)
 
     @classmethod
     def client(cls) -> str:
         return "jumpstarter_driver_benchpod.client.BenchPodInstrumentClient"
 
+    def _stop_outputs(self) -> None:
+        """Stop the waveform and release the GPIO pins this lease left on."""
+        dac, self._dac_started = self._dac_started, False
+        pins, self._gpio_claimed = self._gpio_claimed, set()
+        try:
+            if dac:
+                self._call(lambda bp: bp.dac_stop())
+        finally:
+            if pins:
+                self._call(lambda bp: bp.release_gpio(*pins))
+
     @export
-    def status(self) -> dict:
+    def pod_status(self) -> dict:
         return _plain(self._call(lambda bp: bp.status()))
 
     @export
@@ -376,24 +401,33 @@ class BenchPodInstrument(_PodChild):
     @export
     def generate(self, waveform: str = "sine", freq_hz: float = 1000.0, amplitude: float = 1.0,
                  offset: float | None = None, dac_path: str | None = None) -> None:
+        self._dac_started = True
         self._call(lambda bp: bp.generate(waveform, freq_hz=freq_hz, amplitude=amplitude,
                                           offset=offset, dac_path=dac_path))
 
     @export
     def dac_stop(self) -> None:
         self._call(lambda bp: bp.dac_stop())
+        self._dac_started = False
 
     @export
     def gpio_write(self, la: int | str, level: int) -> None:
         self._call(lambda bp: bp.gpio(_la(la), "output", level=int(level)))
+        self._gpio_claimed.add(_la(la))
 
     @export
     def gpio_read(self, la: int | str) -> int:
-        return int(self._call(lambda bp: bp.gpio(_la(la), "input").read()))
+        def read(bp):
+            pin = bp.gpio(_la(la), "input")
+            self._gpio_claimed.add(_la(la))
+            return pin.read()
+
+        return int(self._call(read))
 
     @export
     def gpio_release(self, la: int | str) -> None:
         self._call(lambda bp: bp.release_gpio(_la(la)))
+        self._gpio_claimed.discard(_la(la))
 
     @export
     def reset_target(self, pulse: float = 0.1) -> dict:
