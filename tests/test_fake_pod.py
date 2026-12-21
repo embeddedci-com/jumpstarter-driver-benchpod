@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import anyio
 import pytest
 
-from jumpstarter_driver_benchpod.driver import BenchPod
+from jumpstarter_driver_benchpod.driver import BenchPod, BenchPodSerial
 
 from jumpstarter.common.utils import serve
 
@@ -197,10 +197,11 @@ def test_console_twice(served):
 def test_lease_end_closes_console(served):
     _, fake, drv = served
     serial = drv.children["serial"]
+    assert isinstance(serial, BenchPodSerial)
     drv.pod.get()  # connected, as after the first call of a lease
     serial._session = fake.open_uart()
     drv.pod.close()  # what the lease end does
-    assert fake.uart.closed and serial._session is None
+    assert fake.uart is not None and fake.uart.closed and serial._session is None
 
 
 @pytest.mark.parametrize("anyio_backend", ["asyncio"])
@@ -211,6 +212,7 @@ async def test_cancelled_console_is_closed(anyio_backend):
     drv = BenchPod(connection="fake", can=False)
     drv.pod.get = lambda: fake
     serial = drv.children["serial"]
+    assert isinstance(serial, BenchPodSerial)
     opened = anyio.Event()
 
     async def use():
@@ -222,7 +224,7 @@ async def test_cancelled_console_is_closed(anyio_backend):
         tg.start_soon(use)
         await opened.wait()
         tg.cancel_scope.cancel()
-    assert fake.uart.closed and serial._session is None
+    assert fake.uart is not None and fake.uart.closed and serial._session is None
 
 
 def test_lease_end_stops_outputs(served):
