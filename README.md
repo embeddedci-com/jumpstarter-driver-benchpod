@@ -63,6 +63,23 @@ The driver connects to the pod when a client first uses it and disconnects when 
 ends. While connected it holds the pod's own lease, so the BenchPod web app, the EmbeddedCI cloud
 and other SDK users see the pod as busy instead of driving it at the same time.
 
+## Testing
+
+None of this needs Kubernetes: Jumpstarter's local mode runs the exporter inside `jmp shell`.
+
+- **Simulated pod** (no hardware): start `benchsim` from
+  [benchpod-sim](https://github.com/embeddedci-com/benchpod-sim)
+  (`go run ./cmd/benchsim -addr 127.0.0.1:18381 -wiring /tmp/sim-wiring.json`), then
+  `BENCHPOD_SIM=127.0.0.1:18381 BENCHPOD_SIM_WIRING=/tmp/sim-wiring.json BENCHPOD_TLS=off pytest`.
+- **Real board**: [`examples/test_process_node.py`](examples/test_process_node.py) flashes a
+  NUCLEO-F446RE with the process-node example, boots it on the console, reads its power, resets it,
+  captures its UART on the logic analyzer and checks the pod reports itself busy to other clients:
+
+  ```bash
+  jmp shell --exporter-config examples/exporter.yaml -- \
+      env FIRMWARE=process-node.elf BENCHPOD_CONNECTION=usb:benchpod-xxxxxx pytest examples/test_process_node.py
+  ```
+
 ## Test results in EmbeddedCI
 
 Tests run inside `jmp shell` can still upload their results to EmbeddedCI

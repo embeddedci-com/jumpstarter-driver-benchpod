@@ -166,27 +166,48 @@ class BenchPodSerial(_PodChild):
     """The DUT's UART console through the pod's LA channels (``uart_rx``/``uart_tx`` of the profile)."""
 
     baudrate: Optional[int] = None
+    _session: Any = field(default=None, init=False, repr=False)
 
     @classmethod
     def client(cls) -> str:
         return "jumpstarter_driver_pyserial.client.PySerialClient"
 
+    def _close_session(self) -> None:
+        """Close the open UART session, if any, so its LA channels are free for the next one."""
+        session, self._session = self._session, None
+        if session is not None:
+            try:
+                session.close()
+            except Exception as exc:
+                self.logger.warning("closing the UART session failed: %s", exc)
+            else:
+                self.logger.info("UART session closed")
+
     @exportstream
     @asynccontextmanager
     async def connect(self):
-        # latin-1 maps every byte to one character and back, so the stream stays binary-clean.
-        session = await to_thread.run_sync(
-            lambda: self._call(lambda bp: bp.open_uart(baud=self.baudrate, encoding="latin-1")))
+        def open_session():
+            # A client that went away abruptly may have left its session open: it still owns the
+            # UART's LA channels, so close it before opening the new one.
+            self._close_session()
+            # latin-1 maps every byte to one character and back, so the stream stays binary-clean.
+            self._session = self._call(lambda bp: bp.open_uart(baud=self.baudrate, encoding="latin-1"))
+            return self._session
+
+        session = await to_thread.run_sync(open_session)
         self.logger.info("UART session open")
         try:
             async with _UartStream(session) as stream:
                 yield stream
         finally:
-            self.logger.info("UART session closed")
+            # Whether or not the stream was closed cleanly, the session ends with it.
+            if self._session is session:
+                await to_thread.run_sync(self._close_session)
 
     @export
-    def close(self) -> None:  # PySerialClient may ask to force-close: sessions end with the stream
-        return None
+    def close(self) -> None:
+        """Force-close the active UART session (PySerialClient's close)."""
+        self._close_session()
 
     @export
     def set_dtr(self, value: bool) -> None:
