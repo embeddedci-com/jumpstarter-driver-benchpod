@@ -4,8 +4,8 @@ import os
 from types import SimpleNamespace
 
 import pytest
-
 from jumpstarter.common.utils import serve
+
 from jumpstarter_driver_benchpod.driver import BenchPod, _image_suffix
 
 

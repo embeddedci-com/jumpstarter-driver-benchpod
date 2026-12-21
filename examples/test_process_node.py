@@ -12,7 +12,6 @@ the Jumpstarter session to check that the pod reports itself busy.
 import os
 
 import pytest
-
 from jumpstarter.common.utils import env
 
 FIRMWARE = os.environ.get("FIRMWARE", "")
@@ -63,6 +62,39 @@ def test_la_sees_uart_traffic(pod):
     changing = [la for la in range(1, 15) if len(set(pod.instrument.la_channel(cap, la))) > 1]
     assert changing, "no LA channel toggled during the boot log"
     print("LA channels with activity:", changing)
+
+
+def test_can_echo(pod):
+    """The board's CAN node (MCP2515) answers every frame on id+1 with the same data. Needs the
+    exporter's ``can_term: true``: the pod's 120 Ohm is the bus's only termination."""
+    import can
+
+    with pod.serial.pexpect() as console:
+        console.send("can init 500000\r\n")
+        console.expect("\n> ", timeout=5)
+        console.send("can echo on\r\n")
+        console.expect("\n> ", timeout=5)
+        try:
+            bus = pod.can
+            while bus.recv(timeout=0.1) is not None:  # drop alarm frames sent before the test
+                pass
+            for i in range(5):
+                bus.send(can.Message(arbitration_id=0x321, data=[i, 0xA5, 0x5A], is_extended_id=False))
+                reply = None
+                deadline = 20
+                while deadline:
+                    reply = bus.recv(timeout=0.1)
+                    if reply is not None and reply.arbitration_id == 0x322:
+                        break
+                    deadline -= 1
+                assert reply is not None and reply.arbitration_id == 0x322, f"no echo for frame {i}"
+                assert bytes(reply.data) == bytes([i, 0xA5, 0x5A])
+            console.expect("CAN rx id=0x321", timeout=5)  # the board printed what it received
+            status = bus.can_status()
+            print("pod CAN status:", status)
+        finally:
+            console.send("can echo off\r\n")
+            console.expect("\n> ", timeout=5)
 
 
 def test_pod_reports_busy_to_other_clients(pod):

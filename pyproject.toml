@@ -20,12 +20,13 @@ classifiers = [
     "Topic :: Software Development :: Testing",
 ]
 dependencies = [
-    "embeddedci>=4.2",
+    "embeddedci>=4.2,<5",
     "jumpstarter>=0.9,<0.10",
     "jumpstarter-driver-composite>=0.9,<0.10",
     "jumpstarter-driver-power>=0.9,<0.10",
     "jumpstarter-driver-opendal>=0.9,<0.10",
     "jumpstarter-driver-pyserial>=0.9,<0.10",
+    "jumpstarter-driver-can>=0.9,<0.10",
     "anyio>=4",
 ]
 

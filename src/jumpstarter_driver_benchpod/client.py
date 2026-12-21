@@ -6,12 +6,13 @@ import base64
 import json
 import sys
 from array import array
-from typing import Any, Optional
+from typing import Any
 
 import click
-
 from jumpstarter.client import DriverClient
 from jumpstarter.client.decorators import driver_click_group
+from jumpstarter_driver_can.client import CanClient
+from pydantic.dataclasses import dataclass as _pyd_dataclass
 
 
 class BenchPodInstrumentClient(DriverClient):
@@ -29,16 +30,16 @@ class BenchPodInstrumentClient(DriverClient):
         """Bus voltage and current of the monitored supplies."""
         return self.call("power_status")
 
-    def adc_read(self, source: str = "ext", range: Optional[str] = None) -> dict[str, Any]:
+    def adc_read(self, source: str = "ext", range: str | None = None) -> dict[str, Any]:
         """One calibrated ADC reading (``voltage``, plus ``current`` for ``current_in``)."""
         return self.call("adc_read", source, range)
 
-    def capture_adc(self, samples: int = 4096, sample_rate_hz: Optional[float] = None,
-                    source: Optional[str] = None) -> dict[str, Any]:
+    def capture_adc(self, samples: int = 4096, sample_rate_hz: float | None = None,
+                    source: str | None = None) -> dict[str, Any]:
         """A block of calibrated ADC samples: ``volts`` (and ``currents``) at ``sample_rate_hz``."""
         return self.call("capture_adc", samples, sample_rate_hz, source)
 
-    def capture_la(self, samples: int = 4096, sample_rate_hz: Optional[float] = None) -> dict[str, Any]:
+    def capture_la(self, samples: int = 4096, sample_rate_hz: float | None = None) -> dict[str, Any]:
         """Raw 14-channel logic-analyzer ``words``; bit ``n-1`` of each word is LA``n``."""
         cap = self.call("capture_la", samples, sample_rate_hz)
         packed = array("H", base64.b64decode(cap.pop("words_u16le")))
@@ -53,7 +54,7 @@ class BenchPodInstrumentClient(DriverClient):
         return [(w >> (la - 1)) & 1 for w in capture["words"]]
 
     def generate(self, waveform: str = "sine", *, freq_hz: float, amplitude: float,
-                 offset: Optional[float] = None, dac_path: Optional[str] = None) -> None:
+                 offset: float | None = None, dac_path: str | None = None) -> None:
         """Play a sine/square/sawtooth on a DAC output path until :meth:`dac_stop`."""
         self.call("generate", waveform, freq_hz, amplitude, offset, dac_path)
 
@@ -113,3 +114,18 @@ class BenchPodInstrumentClient(DriverClient):
             self.reset_target(pulse)
 
         return base
+
+
+
+
+@_pyd_dataclass(kw_only=True)
+class BenchPodCanClient(CanClient):
+    """Jumpstarter's CAN client (a python-can bus) plus the pod's termination and status."""
+
+    def can_status(self) -> dict[str, Any]:
+        """Mode, bitrate, error counters and bus-off state of the pod's CAN controller."""
+        return self.call("status")
+
+    def set_termination(self, on: bool) -> None:
+        """Switch the pod's 120 Ohm termination in or out."""
+        self.call("term_set", bool(on))

@@ -7,8 +7,8 @@
 import os
 
 import pytest
-
 from jumpstarter.common.utils import serve
+
 from jumpstarter_driver_benchpod.driver import BenchPod
 
 SIM = os.environ.get("BENCHPOD_SIM")
@@ -28,7 +28,7 @@ def pod():
 
 
 def test_children(pod):
-    assert set(pod.children) == {"power", "serial", "flasher", "instrument"}
+    assert set(pod.children) == {"power", "serial", "flasher", "can", "instrument"}
 
 
 def test_power_and_console(pod):
@@ -64,3 +64,4 @@ def test_instrument(pod):
 def test_gpio(pod):
     pod.instrument.gpio_write(8, 1)
     pod.instrument.gpio_release(8)
+

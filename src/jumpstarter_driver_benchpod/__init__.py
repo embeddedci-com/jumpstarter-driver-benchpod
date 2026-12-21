@@ -1,3 +1,10 @@
-from .driver import BenchPod, BenchPodFlasher, BenchPodInstrument, BenchPodPower, BenchPodSerial
+from .driver import (
+    BenchPod,
+    BenchPodCan,
+    BenchPodFlasher,
+    BenchPodInstrument,
+    BenchPodPower,
+    BenchPodSerial,
+)
 
-__all__ = ["BenchPod", "BenchPodPower", "BenchPodSerial", "BenchPodFlasher", "BenchPodInstrument"]
+__all__ = ["BenchPod", "BenchPodCan", "BenchPodFlasher", "BenchPodInstrument", "BenchPodPower", "BenchPodSerial"]

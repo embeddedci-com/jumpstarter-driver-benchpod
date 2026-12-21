@@ -4,13 +4,14 @@ A [Jumpstarter](https://jumpstarter.dev) driver for the
 [EmbeddedCI BenchPod](https://www.embeddedci.com/benchpod), a hardware-in-the-loop tester that
 powers, flashes and measures the board under test.
 
-One exporter entry gives a composite driver with four children:
+One exporter entry gives a composite driver with five children:
 
 | Child | Jumpstarter interface | What it does |
 |---|---|---|
 | `power` | `PowerInterface` | Target power on/off/cycle; `read()` from the pod's current monitor |
 | `serial` | `PySerialClient` stream | The DUT's UART console through the pod (pexpect, `j ... serial pipe`) |
-| `flasher` | `FlasherInterface` | Flash ELF/HEX/BIN over SWD or JTAG through the pod's probe |
+| `flasher` | `FlasherInterface` | Flash ELF/HEX/BIN over SWD or JTAG through the pod's probe (no read-back: `dump` is not supported) |
+| `can` | Jumpstarter `CanClient` (a python-can bus) | The pod's CAN / CAN FD port; ISO-TP, UDS and cantools code runs on it unchanged |
 | `instrument` | BenchPod-specific | ADC reads and captures, logic analyzer, DAC waveforms, GPIO, target reset |
 
 Pins, I/O voltage, supply, baud rate and the SWD target come from the wiring profile stored on the
@@ -36,6 +37,11 @@ export:
       # supply: "5v"                    # overrides of the profile
       # flash_target: "target/stm32f4x.cfg"
       # baudrate: 115200
+      # can_bitrate: 500000             # CAN port
+      # can_data_bitrate: 2000000       # CAN FD data phase (omit for classic CAN)
+      # can_mode: normal                # normal, listen, internal or external (loopbacks)
+      # can_term: true                  # the pod's switchable 120 Ohm termination
+      # can: false                      # no CAN child
 ```
 
 ## Use
@@ -54,6 +60,21 @@ with env() as client:
     pod.power.off()
 ```
 
+CAN is a python-can bus, so the usual tools work on the client:
+
+```python
+import can, isotp
+
+bus = client.benchpod.can
+bus.send(can.Message(arbitration_id=0x7DF, data=[0x02, 0x01, 0x0C], is_extended_id=False))
+reply = bus.recv(timeout=1.0)
+stack = isotp.CanStack(bus, address=isotp.Address(isotp.AddressingMode.Normal_11bits, txid=0x7E0, rxid=0x7E8))
+bus.set_termination(True)          # the pod's 120 Ohm
+print(bus.can_status())            # error counters, bus-off
+```
+
+The CAN port is configured on the first frame and switched off when the lease ends.
+
 From a `jmp shell`: `j benchpod power on`, `j benchpod serial pipe`,
 `j benchpod flasher flash firmware.elf`, `j benchpod instrument adc-read`.
 
@@ -67,18 +88,41 @@ and other SDK users see the pod as busy instead of driving it at the same time.
 
 None of this needs Kubernetes: Jumpstarter's local mode runs the exporter inside `jmp shell`.
 
+- **Unit tests** (no pod): `pytest tests` runs the flasher and CAN tests against a fake pod; the
+  simulator tests skip without one.
 - **Simulated pod** (no hardware): start `benchsim` from
   [benchpod-sim](https://github.com/embeddedci-com/benchpod-sim)
   (`go run ./cmd/benchsim -addr 127.0.0.1:18381 -wiring /tmp/sim-wiring.json`), then
   `BENCHPOD_SIM=127.0.0.1:18381 BENCHPOD_SIM_WIRING=/tmp/sim-wiring.json BENCHPOD_TLS=off pytest`.
 - **Real board**: [`examples/test_process_node.py`](examples/test_process_node.py) flashes a
   NUCLEO-F446RE with the process-node example, boots it on the console, reads its power, resets it,
-  captures its UART on the logic analyzer and checks the pod reports itself busy to other clients:
+  captures its UART on the logic analyzer, exchanges CAN frames with the board's CAN node
+  (`can_term: true` in the exporter config) and checks the pod reports itself busy to other clients:
 
   ```bash
   jmp shell --exporter-config examples/exporter.yaml -- \
       env FIRMWARE=process-node.elf BENCHPOD_CONNECTION=usb:benchpod-xxxxxx pytest examples/test_process_node.py
   ```
+
+## Network modes
+
+The driver runs the same in every Jumpstarter mode. Tested on a bench: local mode, direct mode
+(`jmp run --tls-grpc-listener` with TLS and a passphrase, client in a container on another
+network) and distributed mode (controller in Kubernetes).
+
+- **Direct mode with TLS**: the client verifies the exporter's certificate against gRPC's
+  roots, so with a self-signed certificate point it at that certificate:
+  `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=exporter-cert.pem jmp shell --tls-grpc host:port --passphrase ...`.
+  The client's `--tls-grpc-insecure` turns TLS off; it does not skip verification.
+- **Distributed mode**: the client's `drivers.allow` patterns are matched against full class
+  paths, and the pod's children use Jumpstarter's own client classes (composite, power, pyserial,
+  opendal, can) next to ours. Allow `jumpstarter_driver_*`; `jumpstarter_driver_benchpod` alone
+  matches nothing.
+- **`jmp run` on macOS**: the exporter forks after loading its
+  config, and several macOS libraries fail in a forked child. Start it with
+  `no_proxy='*' OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES GRPC_DNS_RESOLVER=native jmp run ...`
+  (Python's proxy lookup, Objective-C initialisation and gRPC's c-ares resolver). These are
+  macOS-specific; a Linux exporter needs none of them.
 
 ## Test results in EmbeddedCI
 

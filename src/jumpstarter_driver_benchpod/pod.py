@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Any, Optional
+from collections.abc import Callable
+from typing import Any
 
 from embeddedci import benchpod
 
@@ -19,8 +20,8 @@ _log = logging.getLogger(__name__)
 class PodHandle:
     """Lazily opened, thread-safe access to one :class:`embeddedci.benchpod.BenchPod`."""
 
-    def __init__(self, connection: Optional[str], *, wiring_profile: Optional[str] = None,
-                 wiring: Optional[str] = None, la_voltage: Optional[float] = None,
+    def __init__(self, connection: str | None, *, wiring_profile: str | None = None,
+                 wiring: str | None = None, la_voltage: float | None = None,
                  lease_wait: float = 60.0, lease_purpose: str = "jumpstarter") -> None:
         self.connection = connection
         self.wiring_profile = wiring_profile
@@ -28,7 +29,9 @@ class PodHandle:
         self.la_voltage = la_voltage
         self.lease_wait = lease_wait
         self.lease_purpose = lease_purpose
-        self._pod: Optional[benchpod.BenchPod] = None
+        self._pod: benchpod.BenchPod | None = None
+        # Called (with the connection still open) before it closes, to stop open sessions.
+        self.on_close: list[Callable[[], None]] = []
         # The SDK is synchronous and one pod connection is not meant for concurrent commands:
         # every driver call goes through this lock.
         self.lock = threading.RLock()
@@ -56,6 +59,12 @@ class PodHandle:
 
     def close(self) -> None:
         with self.lock:
+            if self._pod is not None:
+                for hook in self.on_close:
+                    try:
+                        hook()
+                    except Exception as exc:
+                        _log.warning("stopping a session before release failed: %s", exc)
             pod, self._pod = self._pod, None
         if pod is not None:
             _log.info("releasing BenchPod %s", self.connection or "(default connection)")

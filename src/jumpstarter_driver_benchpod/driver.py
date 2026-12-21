@@ -6,6 +6,7 @@ One exporter entry gives a composite driver with these children::
     ├── power       PowerInterface   (j benchpod power on/off/cycle/read)
     ├── serial      PySerial client  (j benchpod serial pipe, pexpect)
     ├── flasher     FlasherInterface (j benchpod flasher flash firmware.elf)
+    ├── can         Jumpstarter CAN client, a python-can bus (ISO-TP, UDS, cantools work on it)
     └── instrument  BenchPod-specific: ADC, logic analyzer, DAC, GPIO, reset
 
 Every child uses one SDK connection, opened on first use and closed when the lease ends.
@@ -22,18 +23,20 @@ from array import array
 from collections.abc import Generator
 from contextlib import asynccontextmanager
 from dataclasses import field
-from typing import Any, Optional
+from typing import Any
 
 from anyio import EndOfStream, to_thread
 from anyio.abc import ObjectStream
+from jumpstarter.driver import Driver, export, exportstream
+from jumpstarter_driver_can.driver import Can
 from jumpstarter_driver_opendal.driver import FlasherInterface
 from jumpstarter_driver_power.common import PowerReading
 from jumpstarter_driver_power.driver import PowerInterface
 from pydantic import ConfigDict
 from pydantic.dataclasses import dataclass
 
+from .canbus import BenchPodCanBus
 from .pod import PodHandle
-from jumpstarter.driver import Driver, export, exportstream
 
 _ARBITRARY = ConfigDict(arbitrary_types_allowed=True)
 
@@ -62,14 +65,19 @@ class BenchPod(Driver):
     (``wiring_profile`` picks one by name; ``wiring`` is a profile file instead).
     """
 
-    connection: Optional[str] = None
-    wiring_profile: Optional[str] = None
-    wiring: Optional[str] = None
-    la_voltage: Optional[float] = None
-    supply: Optional[str] = None
+    connection: str | None = None
+    wiring_profile: str | None = None
+    wiring: str | None = None
+    la_voltage: float | None = None
+    supply: str | None = None
     flash_target: str = ""
-    baudrate: Optional[int] = None
+    baudrate: int | None = None
     lease_wait: float = 60.0
+    can: bool = True
+    can_bitrate: int = 500_000
+    can_data_bitrate: int | None = None
+    can_mode: str = "normal"
+    can_term: bool = False
 
     pod: Any = field(init=False, repr=False, default=None)
 
@@ -85,7 +93,14 @@ class BenchPod(Driver):
         self.children.setdefault("power", BenchPodPower(pod=self.pod, supply=self.supply))
         self.children.setdefault("serial", BenchPodSerial(pod=self.pod, baudrate=self.baudrate))
         self.children.setdefault("flasher", BenchPodFlasher(pod=self.pod, target=self.flash_target))
+        if self.can:
+            self.children.setdefault("can", BenchPodCan(
+                pod=self.pod, bitrate=self.can_bitrate, data_bitrate=self.can_data_bitrate,
+                mode=self.can_mode, term=self.can_term))
         self.children.setdefault("instrument", BenchPodInstrument(pod=self.pod))
+        serial = self.children["serial"]
+        if isinstance(serial, BenchPodSerial):
+            self.pod.on_close.append(serial._close_session)
 
     def reset(self):
         super().reset()
@@ -112,7 +127,7 @@ class _PodChild(Driver):
 class BenchPodPower(PowerInterface, _PodChild):
     """Target power through the pod's supplies, with its INA monitor as ``read()``."""
 
-    supply: Optional[str] = None
+    supply: str | None = None
 
     @export
     def on(self) -> None:
@@ -165,7 +180,7 @@ class _UartStream(ObjectStream[bytes]):
 class BenchPodSerial(_PodChild):
     """The DUT's UART console through the pod's LA channels (``uart_rx``/``uart_tx`` of the profile)."""
 
-    baudrate: Optional[int] = None
+    baudrate: int | None = None
     _session: Any = field(default=None, init=False, repr=False)
 
     @classmethod
@@ -273,6 +288,45 @@ class BenchPodFlasher(FlasherInterface, _PodChild):
     @export
     async def dump(self, target, partition: str | None = None):
         raise NotImplementedError("reading the DUT's flash back is not supported yet")
+
+
+@dataclass(kw_only=True, config=_ARBITRARY)
+class BenchPodCan(Can, _PodChild):
+    """The pod's CAN port (FDCAN, switchable 120 Ohm termination) as a Jumpstarter CAN bus.
+
+    The client is Jumpstarter's ``CanClient``, a python-can bus, so ISO-TP, UDS and cantools
+    code runs against it unchanged. ``mode`` is ``normal``, ``listen`` or one of the pod's
+    loopbacks (``internal``, ``external``) for a self-test without a bus.
+    """
+
+    channel: str | int | None = "benchpod"
+    interface: str | None = None
+    bitrate: int = 500_000
+    data_bitrate: int | None = None
+    mode: str = "normal"
+    term: bool = False
+
+    @classmethod
+    def client(cls) -> str:
+        return "jumpstarter_driver_benchpod.client.BenchPodCanClient"
+
+    def __post_init__(self):
+        # Skip Can.__post_init__: it would open a python-can interface by name.
+        Driver.__post_init__(self)
+        self.bus = BenchPodCanBus(self.channel, pod=self._call, bitrate=self.bitrate,
+                                  data_bitrate=self.data_bitrate, mode=self.mode, term=self.term)
+        self.pod.on_close.append(self.bus.release)
+
+    @export
+    def term_set(self, on: bool) -> None:
+        """Switch the pod's 120 Ohm termination in or out (also while the port is closed)."""
+        self.bus.term = bool(on)
+        self._call(lambda bp: bp.can_term(bool(on)))
+
+    @export
+    def status(self) -> dict:
+        """The CAN controller state: mode, bitrate, error counters, bus-off."""
+        return _plain(self._call(lambda bp: bp.can_status()))
 
 
 @dataclass(kw_only=True, config=_ARBITRARY)

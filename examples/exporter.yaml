@@ -17,3 +17,8 @@ export:
       # supply: "5v"
       # flash_target: "target/stm32f4x.cfg"
       # baudrate: 115200
+      # CAN port (child "can", a python-can bus on the client)
+      # can_bitrate: 500000
+      # can_data_bitrate: 2000000   # CAN FD data phase; omit for classic CAN
+      # can_mode: normal            # normal, listen, internal or external (loopbacks)
+      # can_term: true              # the pod's 120 Ohm termination
