@@ -10,9 +10,29 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Lint (the ruff version and rules Jumpstarter uses) and spelling
+        run: |
+          pip install ruff==0.17.6 typos
+          ruff check src tests examples
+          typos src tests examples README.md
+
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # "pypi": the newest Jumpstarter release on PyPI. A tag: that pre-release, from source.
+        jumpstarter: [pypi, v0.10.0-rc.4]
+    name: test (jumpstarter ${{ matrix.jumpstarter }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,10 +45,24 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Install Jumpstarter ${{ matrix.jumpstarter }} from source
+        if: matrix.jumpstarter != 'pypi'
+        env:
+          TAG: ${{ matrix.jumpstarter }}
+        run: |
+          git clone --depth 1 --branch "$TAG" https://github.com/jumpstarter-dev/jumpstarter.git "$RUNNER_TEMP/jumpstarter"
+          version="${TAG#v}"; version="${version/-rc./rc}"
+          p="$RUNNER_TEMP/jumpstarter/python/packages"
+          python -m pip install --upgrade pip
+          SETUPTOOLS_SCM_PRETEND_VERSION="$version" UV_DYNAMIC_VERSIONING_BYPASS="$version" pip install \
+            "$p/jumpstarter" "$p/jumpstarter-protocol" "$p/jumpstarter-driver-composite" \
+            "$p/jumpstarter-driver-power" "$p/jumpstarter-driver-opendal" "$p/jumpstarter-driver-pyserial" \
+            "$p/jumpstarter-driver-can" "$p/jumpstarter-driver-network" "$p/jumpstarter-testing"
       - name: Install
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
+          pip list | grep -i '^jumpstarter '
       - name: Start the simulator
         run: |
           (cd benchpod-sim && go build -o "$RUNNER_TEMP/benchsim" ./cmd/benchsim)

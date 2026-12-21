@@ -28,7 +28,7 @@ def _apply_profile_voltage(pod: benchpod.BenchPod) -> None:
         if pod.get_la_voltage().voltage is None:
             _log.info("selecting the wiring profile's I/O voltage, %.1f V", mv / 1000)
             pod.set_la_voltage(mv / 1000)
-    except Exception as exc:  # the call that needs it reports the pod's own error
+    except Exception as exc:  # noqa: BLE001 - the call that needs it reports the pod's own error
         _log.warning("could not select the profile's I/O voltage: %s", exc)
 
 
@@ -81,12 +81,12 @@ class PodHandle:
                 for hook in self.on_close:
                     try:
                         hook()
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - release the pod whatever a hook did
                         _log.warning("stopping a session before release failed: %s", exc)
             pod, self._pod = self._pod, None
         if pod is not None:
             _log.info("releasing BenchPod %s", self.connection or "(default connection)")
             try:
                 pod.close()
-            except Exception as exc:  # never fail a lease teardown on a pod that went away
+            except Exception as exc:  # noqa: BLE001 - never fail a lease teardown on a pod that went away
                 _log.warning("closing the BenchPod connection failed: %s", exc)

@@ -23,11 +23,10 @@ from array import array
 from collections.abc import Generator
 from contextlib import asynccontextmanager
 from dataclasses import field
-from typing import Any
+from typing import Any, Literal
 
 from anyio import EndOfStream, to_thread
 from anyio.abc import ObjectStream
-from jumpstarter.driver import Driver, export, exportstream
 from jumpstarter_driver_can.driver import Can
 from jumpstarter_driver_opendal.driver import FlasherInterface
 from jumpstarter_driver_power.common import PowerReading
@@ -37,8 +36,15 @@ from pydantic.dataclasses import dataclass
 
 from .canbus import BenchPodCanBus
 from .pod import PodHandle
+from jumpstarter.driver import Driver, export, exportstream
 
 _ARBITRARY = ConfigDict(arbitrary_types_allowed=True)
+CanMode = Literal["normal", "listen", "internal", "external"]
+
+
+def _la(value: float | str) -> int | str:
+    """An LA channel from the client: Jumpstarter sends numbers as floats (3 arrives as 3.0)."""
+    return int(value) if isinstance(value, float) else value
 
 
 def _plain(value: Any) -> Any:
@@ -76,7 +82,7 @@ class BenchPod(Driver):
     can: bool = True
     can_bitrate: int = 500_000
     can_data_bitrate: int | None = None
-    can_mode: str = "normal"
+    can_mode: CanMode = "normal"
     can_term: bool = False
 
     pod: Any = field(init=False, repr=False, default=None)
@@ -193,7 +199,7 @@ class BenchPodSerial(_PodChild):
         if session is not None:
             try:
                 session.close()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - a pod that went away must not fail the close
                 self.logger.warning("closing the UART session failed: %s", exc)
             else:
                 self.logger.info("UART session closed")
@@ -303,7 +309,7 @@ class BenchPodCan(Can, _PodChild):
     interface: str | None = None
     bitrate: int = 500_000
     data_bitrate: int | None = None
-    mode: str = "normal"
+    mode: CanMode = "normal"
     term: bool = False
 
     @classmethod
@@ -352,13 +358,13 @@ class BenchPodInstrument(_PodChild):
     @export
     def capture_adc(self, samples: int = 4096, sample_rate_hz: float | None = None,
                     source: str | None = None) -> dict:
-        cap = self._call(lambda bp: bp.capture_adc(samples, sample_rate_hz=sample_rate_hz, source=source))
+        cap = self._call(lambda bp: bp.capture_adc(int(samples), sample_rate_hz=sample_rate_hz, source=source))
         return {"sample_rate_hz": cap.sample_rate_hz, "source": cap.source, "range": cap.range,
                 "volts": list(cap.volts), "currents": list(cap.currents)}
 
     @export
     def capture_la(self, samples: int = 4096, sample_rate_hz: float | None = None) -> dict:
-        cap = self._call(lambda bp: bp.capture_la(samples, sample_rate_hz=sample_rate_hz))
+        cap = self._call(lambda bp: bp.capture_la(int(samples), sample_rate_hz=sample_rate_hz))
         # Words go as packed little-endian uint16 (base64): a JSON list of a million numbers
         # would be slow, and Jumpstarter's value encoding turns ints into floats.
         packed = array("H", cap.words)
@@ -379,15 +385,15 @@ class BenchPodInstrument(_PodChild):
 
     @export
     def gpio_write(self, la: int | str, level: int) -> None:
-        self._call(lambda bp: bp.gpio(la, "output", level=int(level)))
+        self._call(lambda bp: bp.gpio(_la(la), "output", level=int(level)))
 
     @export
     def gpio_read(self, la: int | str) -> int:
-        return int(self._call(lambda bp: bp.gpio(la, "input").read()))
+        return int(self._call(lambda bp: bp.gpio(_la(la), "input").read()))
 
     @export
     def gpio_release(self, la: int | str) -> None:
-        self._call(lambda bp: bp.release_gpio(la))
+        self._call(lambda bp: bp.release_gpio(_la(la)))
 
     @export
     def reset_target(self, pulse: float = 0.1) -> dict:

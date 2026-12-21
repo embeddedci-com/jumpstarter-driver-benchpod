@@ -17,7 +17,7 @@ One exporter entry gives a composite driver with five children:
 Pins, I/O voltage, supply, baud rate and the SWD target come from the wiring profile stored on the
 pod (the same profiles the BenchPod web app edits), so the exporter config only needs a connection.
 
-Status: **prototype** (0.1.0). Tested against Jumpstarter 0.9.
+Status: early release. Works with Jumpstarter 0.9 and 0.10 (tested against 0.10.0-rc.4).
 
 ## Install
 
@@ -32,17 +32,28 @@ export:
   benchpod:
     type: jumpstarter_driver_benchpod.driver.BenchPod
     config:
-      connection: "usb"                 # host[:port], usb, usb:<pod name>, a pod name, embeddedci:<device>
-      # wiring_profile: "nucleo-f446re" # a profile stored on the pod (default: the pod's default)
-      # supply: "5v"                    # overrides of the profile
-      # flash_target: "target/stm32f4x.cfg"
-      # baudrate: 115200
-      # can_bitrate: 500000             # CAN port
-      # can_data_bitrate: 2000000       # CAN FD data phase (omit for classic CAN)
-      # can_mode: normal                # normal, listen, internal or external (loopbacks)
-      # can_term: true                  # the pod's switchable 120 Ohm termination
-      # can: false                      # no CAN child
+      connection: "usb:benchpod-xxxxxx"
+      wiring_profile: "nucleo-f446re"
+      can_term: true
 ```
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `connection` | the SDK's default | `host[:port]`, `usb`, `usb:<pod name>`, a pod name found over mDNS, or `embeddedci:<device>` (EmbeddedCI cloud). |
+| `wiring_profile` | the pod's default profile | A wiring profile stored on the pod: LA channels, I/O voltage, supply, UART baud rate, SWD target. |
+| `wiring` | unset | A wiring profile file on the exporter host instead of a stored profile. |
+| `la_voltage` | the profile's | The board's I/O voltage in volts. Without it, the profile's voltage is selected on connect when the pod has none. |
+| `supply` | the profile's | Target supply for `power`, for example `5v`. |
+| `flash_target` | the profile's | OpenOCD target for `flasher`, for example `target/stm32f4x.cfg`. |
+| `baudrate` | the profile's | UART baud rate for `serial`. |
+| `lease_wait` | `60` | Seconds to wait for the pod's own lease when another user holds it. |
+| `can` | `true` | Add the `can` child. |
+| `can_bitrate` | `500000` | CAN nominal bit rate. |
+| `can_data_bitrate` | unset | CAN FD data-phase bit rate; unset is classic CAN. |
+| `can_mode` | `normal` | `normal`, `listen`, or a loopback for a self-test without a bus (`internal`, `external`). |
+| `can_term` | `false` | The pod's switchable 120 Ohm termination. |
+
+`jmp driver schema BenchPod` prints the same as JSON Schema.
 
 ## Use
 
@@ -88,8 +99,8 @@ and other SDK users see the pod as busy instead of driving it at the same time.
 
 None of this needs Kubernetes: Jumpstarter's local mode runs the exporter inside `jmp shell`.
 
-- **Unit tests** (no pod): `pytest tests` runs the flasher and CAN tests against a fake pod; the
-  simulator tests skip without one.
+- **Unit tests** (no pod, no simulator): `pytest tests` runs power, console, flasher, CAN and
+  instrument tests against a fake pod; the simulator tests skip without one.
 - **Simulated pod** (no hardware): start `benchsim` from
   [benchpod-sim](https://github.com/embeddedci-com/benchpod-sim)
   (`go run ./cmd/benchsim -addr 127.0.0.1:18381 -wiring /tmp/sim-wiring.json`), then

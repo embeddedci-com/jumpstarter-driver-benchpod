@@ -6,9 +6,10 @@ import can
 import isotp
 import pytest
 from embeddedci.benchpod.can import CanBus, CanReadResult
-from jumpstarter.common.utils import serve
 
 from jumpstarter_driver_benchpod.driver import BenchPod
+
+from jumpstarter.common.utils import serve
 
 
 class LoopbackPod:

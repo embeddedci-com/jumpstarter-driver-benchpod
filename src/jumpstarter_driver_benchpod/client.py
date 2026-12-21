@@ -9,10 +9,11 @@ from array import array
 from typing import Any
 
 import click
-from jumpstarter.client import DriverClient
-from jumpstarter.client.decorators import driver_click_group
 from jumpstarter_driver_can.client import CanClient
 from pydantic.dataclasses import dataclass as _pyd_dataclass
+
+from jumpstarter.client import DriverClient
+from jumpstarter.client.decorators import driver_click_group
 
 
 class BenchPodInstrumentClient(DriverClient):

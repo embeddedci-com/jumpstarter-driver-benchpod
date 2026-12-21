@@ -12,6 +12,7 @@ the Jumpstarter session to check that the pod reports itself busy.
 import os
 
 import pytest
+
 from jumpstarter.common.utils import env
 
 FIRMWARE = os.environ.get("FIRMWARE", "")

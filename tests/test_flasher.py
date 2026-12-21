@@ -4,9 +4,10 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from jumpstarter.common.utils import serve
 
 from jumpstarter_driver_benchpod.driver import BenchPod, _image_suffix
+
+from jumpstarter.common.utils import serve
 
 
 class FakePod:
@@ -52,10 +53,9 @@ def test_flash_sends_file(tmp_path):
 def test_flash_failure_raises(tmp_path):
     image = tmp_path / "fw.bin"
     image.write_bytes(b"\x00" * 100)
-    with _served(FakePod(ok=False)) as client:
-        # Jumpstarter's upload adapter wraps the driver's error in an ExceptionGroup.
-        with pytest.raises(BaseException) as info:
-            client.flasher.flash(str(image))
+    # Jumpstarter's upload adapter wraps the driver's error in an ExceptionGroup.
+    with _served(FakePod(ok=False)) as client, pytest.raises(BaseException) as info:
+        client.flasher.flash(str(image))
     assert "target not examined" in " ".join(_messages(info.value))
 
 

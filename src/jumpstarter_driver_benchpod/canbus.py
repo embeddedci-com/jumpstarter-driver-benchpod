@@ -7,6 +7,7 @@ a :class:`can.BusABC` backed by the pod's FDCAN port through the BenchPod SDK.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
 from typing import Any
@@ -53,10 +54,8 @@ class BenchPodCanBus(can.BusABC):
         """Disable the pod's CAN port (if open). Called before the pod connection closes."""
         bus, self._sdk_bus = self._sdk_bus, None
         if bus is not None:
-            try:
+            with contextlib.suppress(Exception):  # the connection may already be gone
                 bus.close()
-            except Exception:  # the connection may already be gone
-                pass
 
     def forget(self) -> None:
         """Drop the port without talking to the pod (its connection is already closed)."""

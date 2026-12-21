@@ -4,12 +4,14 @@
     BENCHPOD_SIM=127.0.0.1:18381 BENCHPOD_SIM_WIRING=/tmp/sim-wiring.json BENCHPOD_TLS=off pytest
 """
 
+import contextlib
 import os
 
 import pytest
-from jumpstarter.common.utils import serve
 
 from jumpstarter_driver_benchpod.driver import BenchPod
+
+from jumpstarter.common.utils import serve
 
 SIM = os.environ.get("BENCHPOD_SIM")
 WIRING = os.environ.get("BENCHPOD_SIM_WIRING")
@@ -21,10 +23,8 @@ pytestmark = pytest.mark.skipif(not SIM or not WIRING, reason="set BENCHPOD_SIM 
 def pod():
     with serve(BenchPod(connection=SIM, wiring=WIRING, lease_wait=5)) as client:
         yield client
-        try:
+        with contextlib.suppress(Exception):
             client.power.off()
-        except Exception:
-            pass
 
 
 def test_children(pod):

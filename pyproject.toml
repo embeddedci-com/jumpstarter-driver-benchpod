@@ -21,17 +21,20 @@ classifiers = [
 ]
 dependencies = [
     "embeddedci>=4.2,<5",
-    "jumpstarter>=0.9,<0.10",
-    "jumpstarter-driver-composite>=0.9,<0.10",
-    "jumpstarter-driver-power>=0.9,<0.10",
-    "jumpstarter-driver-opendal>=0.9,<0.10",
-    "jumpstarter-driver-pyserial>=0.9,<0.10",
-    "jumpstarter-driver-can>=0.9,<0.10",
+    "jumpstarter>=0.9,<0.11",
+    "jumpstarter-driver-composite>=0.9,<0.11",
+    "jumpstarter-driver-power>=0.9,<0.11",
+    "jumpstarter-driver-opendal>=0.9,<0.11",
+    "jumpstarter-driver-pyserial>=0.9,<0.11",
+    "jumpstarter-driver-can>=0.9,<0.11",
     "anyio>=4",
 ]
 
+[project.entry-points."jumpstarter.drivers"]
+BenchPod = "jumpstarter_driver_benchpod.driver:BenchPod"
+
 [project.optional-dependencies]
-dev = ["pytest>=8", "jumpstarter-testing>=0.9,<0.10"]
+dev = ["pytest>=8", "jumpstarter-testing>=0.9,<0.11"]
 
 [project.urls]
 Homepage = "https://www.embeddedci.com/benchpod"
@@ -41,3 +44,17 @@ packages = ["src/jumpstarter_driver_benchpod"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# Same lint settings as Jumpstarter's own driver packages.
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+extend-select = ["I", "C", "E", "F", "W", "B", "ERA", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"asyncio".msg = "Use anyio."
+
+[tool.ruff.lint.isort]
+known-local-folder = ["jumpstarter"]
