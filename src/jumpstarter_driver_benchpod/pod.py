@@ -17,6 +17,21 @@ from embeddedci import benchpod
 _log = logging.getLogger(__name__)
 
 
+def _apply_profile_voltage(pod: benchpod.BenchPod) -> None:
+    """Select the wiring profile's I/O voltage when the pod has none, as the BenchPod MCP server
+    does on connect. The SDK applies it only at power_on, and the pod refuses UART, flashing and
+    captures until one is set: a console opened before power-on would fail."""
+    mv = getattr(pod.wiring, "la_mv", None)
+    if not mv:
+        return
+    try:
+        if pod.get_la_voltage().voltage is None:
+            _log.info("selecting the wiring profile's I/O voltage, %.1f V", mv / 1000)
+            pod.set_la_voltage(mv / 1000)
+    except Exception as exc:  # the call that needs it reports the pod's own error
+        _log.warning("could not select the profile's I/O voltage: %s", exc)
+
+
 class PodHandle:
     """Lazily opened, thread-safe access to one :class:`embeddedci.benchpod.BenchPod`."""
 
@@ -50,7 +65,10 @@ class PodHandle:
                 if self.la_voltage is not None:
                     kwargs["la_voltage"] = self.la_voltage
                 _log.info("connecting to BenchPod %s", self.connection or "(default connection)")
-                self._pod = benchpod.BenchPod(self.connection, **kwargs)
+                pod = benchpod.BenchPod(self.connection, **kwargs)
+                if self.la_voltage is None:
+                    _apply_profile_voltage(pod)
+                self._pod = pod
             return self._pod
 
     @property
