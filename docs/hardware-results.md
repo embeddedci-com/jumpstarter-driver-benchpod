@@ -35,6 +35,19 @@ Jumpstarter against a real BenchPod.
 The full output of the first two runs follows. Most of the cloud run's time is flashing: about 40 s
 for a 1.5 MB ELF, against 7 s over USB.
 
+## Driver 0.3.0
+
+Rerun on 2026-12-21 in local mode over USB, on the same bench: 7 passed in 13 s with Jumpstarter
+0.10.0rc4, and 7 passed in 13 s with 0.9.0. The cloud, direct and distributed modes were not rerun.
+
+Cleanup was checked on the pod as well, the last two with the driver's lease-end cleanup on and off:
+
+| Case | Without the cleanup | Driver 0.3.0 |
+|---|---|---|
+| `j benchpod serial pipe` killed with SIGKILL | not measured | UART pins free within 2 s, lease still active |
+| Lease ends with a GPIO pin driven | pin still driven | pin released |
+| Lease ends with a 2 Hz sine playing (read by the board's ADC) | still swings 0.5 to 1.5 V in the next lease | stopped, holds its last level |
+
 ## Local mode, USB
 
 ```

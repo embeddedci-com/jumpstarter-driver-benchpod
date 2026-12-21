@@ -10,7 +10,7 @@
   released.
 - Fixed: cloud (`embeddedci:<device>`) and pod-name (mDNS) connections work from a plain install; the
   packages they need are now dependencies.
-- Tested against a fake pod and the BenchPod simulator; not yet rerun on a real board.
+- Tested on a real board with Jumpstarter 0.9 and 0.10.0-rc.4: see docs/hardware-results.md.
 - README: the OpenOCD version flashing needs, and how a cloud connection signs in.
 
 ## 0.2.0

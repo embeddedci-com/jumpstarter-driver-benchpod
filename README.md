@@ -108,7 +108,8 @@ ends. While connected it holds the pod's own lease, so the BenchPod web app, the
 and other SDK users see the pod as busy instead of driving it at the same time.
 
 When the lease ends the driver closes the console and the CAN port, stops a waveform it started and
-releases the GPIO pins it claimed. Target power stays as the client left it.
+releases the GPIO pins it claimed. A stopped DAC output holds its last voltage; it does not return to
+0 V. Target power stays as the client left it.
 
 ## Testing
 
