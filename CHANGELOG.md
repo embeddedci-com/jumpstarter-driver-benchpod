@@ -5,7 +5,7 @@
 - Works with Jumpstarter 0.9 and 0.10; CI tests both.
 - Fixed: sample counts and LA channel numbers sent by a client arrived as floats; the driver
   now casts them before calling the pod.
-- `jmp driver schema BenchPod` lists the configuration (the driver is registered under the
+- `jmp driver schema BenchPod` (Jumpstarter 0.10) lists the configuration (the driver is registered under the
   `jumpstarter.drivers` entry point).
 - Tests for every child against a fake pod, so they run without hardware or the simulator.
 - Lint with Jumpstarter's ruff rules and typos.

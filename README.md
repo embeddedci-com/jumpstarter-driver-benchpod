@@ -53,7 +53,7 @@ export:
 | `can_mode` | `normal` | `normal`, `listen`, or a loopback for a self-test without a bus (`internal`, `external`). |
 | `can_term` | `false` | The pod's switchable 120 Ohm termination. |
 
-`jmp driver schema BenchPod` prints the same as JSON Schema.
+With Jumpstarter 0.10 or later, `jmp driver schema BenchPod` prints the same as JSON Schema.
 
 ## Use
 
