@@ -121,8 +121,8 @@ network) and distributed mode (controller in Kubernetes).
 - **`jmp run` on macOS**: the exporter forks after loading its
   config, and several macOS libraries fail in a forked child. Start it with
   `no_proxy='*' OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES GRPC_DNS_RESOLVER=native jmp run ...`
-  (Python's proxy lookup, Objective-C initialisation and gRPC's c-ares resolver). These are
-  macOS-specific; a Linux exporter needs none of them.
+  (Python's proxy lookup, Objective-C initialisation and gRPC's c-ares resolver). Found on macOS;
+  a Linux exporter has not been tried with `jmp run` yet.
 
 ## Test results in EmbeddedCI
 
