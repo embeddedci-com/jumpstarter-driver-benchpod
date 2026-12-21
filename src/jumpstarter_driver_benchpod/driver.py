@@ -1,0 +1,319 @@
+"""Jumpstarter drivers for the EmbeddedCI BenchPod.
+
+One exporter entry gives a composite driver with these children::
+
+    benchpod
+    ├── power       PowerInterface   (j benchpod power on/off/cycle/read)
+    ├── serial      PySerial client  (j benchpod serial pipe, pexpect)
+    ├── flasher     FlasherInterface (j benchpod flasher flash firmware.elf)
+    └── instrument  BenchPod-specific: ADC, logic analyzer, DAC, GPIO, reset
+
+Every child uses one SDK connection, opened on first use and closed when the lease ends.
+"""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import os
+import sys
+import tempfile
+from array import array
+from collections.abc import Generator
+from contextlib import asynccontextmanager
+from dataclasses import field
+from typing import Any, Optional
+
+from anyio import EndOfStream, to_thread
+from anyio.abc import ObjectStream
+from jumpstarter_driver_opendal.driver import FlasherInterface
+from jumpstarter_driver_power.common import PowerReading
+from jumpstarter_driver_power.driver import PowerInterface
+from pydantic import ConfigDict
+from pydantic.dataclasses import dataclass
+
+from .pod import PodHandle
+from jumpstarter.driver import Driver, export, exportstream
+
+_ARBITRARY = ConfigDict(arbitrary_types_allowed=True)
+
+
+def _plain(value: Any) -> Any:
+    """An SDK result as JSON-friendly data (dataclasses to dicts, without the raw pod reply)."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _plain(getattr(value, f.name)) for f in dataclasses.fields(value)
+                if f.name != "raw"}
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+@dataclass(kw_only=True, config=_ARBITRARY)
+class BenchPod(Driver):
+    """A BenchPod and the board wired to it.
+
+    ``connection`` is anything the BenchPod SDK accepts: ``host[:port]``, ``usb``,
+    ``usb:<pod name>``, a pod name found over mDNS, or ``embeddedci:<device>`` (cloud).
+    Channels, supply, baud rate and SWD target default to the pod's stored wiring profile
+    (``wiring_profile`` picks one by name; ``wiring`` is a profile file instead).
+    """
+
+    connection: Optional[str] = None
+    wiring_profile: Optional[str] = None
+    wiring: Optional[str] = None
+    la_voltage: Optional[float] = None
+    supply: Optional[str] = None
+    flash_target: str = ""
+    baudrate: Optional[int] = None
+    lease_wait: float = 60.0
+
+    pod: Any = field(init=False, repr=False, default=None)
+
+    @classmethod
+    def client(cls) -> str:
+        return "jumpstarter_driver_composite.client.CompositeClient"
+
+    def __post_init__(self):
+        if hasattr(super(), "__post_init__"):
+            super().__post_init__()
+        self.pod = PodHandle(self.connection, wiring_profile=self.wiring_profile, wiring=self.wiring,
+                             la_voltage=self.la_voltage, lease_wait=self.lease_wait)
+        self.children.setdefault("power", BenchPodPower(pod=self.pod, supply=self.supply))
+        self.children.setdefault("serial", BenchPodSerial(pod=self.pod, baudrate=self.baudrate))
+        self.children.setdefault("flasher", BenchPodFlasher(pod=self.pod, target=self.flash_target))
+        self.children.setdefault("instrument", BenchPodInstrument(pod=self.pod))
+
+    def reset(self):
+        super().reset()
+        # A new lease starts from a fresh connection (and takes the pod's lease again).
+        self.pod.close()
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self.pod.close()
+
+
+@dataclass(kw_only=True, config=_ARBITRARY)
+class _PodChild(Driver):
+    pod: Any = field(repr=False)
+
+    def _call(self, fn, *args, **kwargs):
+        with self.pod.lock:
+            return fn(self.pod.get(), *args, **kwargs)
+
+
+@dataclass(kw_only=True, config=_ARBITRARY)
+class BenchPodPower(PowerInterface, _PodChild):
+    """Target power through the pod's supplies, with its INA monitor as ``read()``."""
+
+    supply: Optional[str] = None
+
+    @export
+    def on(self) -> None:
+        # power_on applies the wiring profile first: I/O voltage, pull resistors, then the supply.
+        self._call(lambda bp: bp.power_on(self.supply))
+
+    @export
+    def off(self) -> None:
+        self._call(lambda bp: bp.power_off(self.supply))
+
+    @export
+    def read(self) -> Generator[PowerReading, None, None]:
+        def reading(bp):
+            status = bp.power_status()
+            supply = self.supply or getattr(bp.wiring, "supply", None) or "5v"
+            monitor = status.supplies.get(str(supply))
+            if monitor is None or not monitor.ok:
+                raise ValueError(f"the {supply!r} supply has no current monitor reading")
+            return PowerReading(voltage=monitor.bus_voltage, current=monitor.current)
+
+        yield self._call(reading)
+
+
+class _UartStream(ObjectStream[bytes]):
+    """A BenchPod UART session as the byte stream Jumpstarter's serial clients expect."""
+
+    def __init__(self, session) -> None:
+        self._session = session
+
+    async def receive(self) -> bytes:
+        while True:
+            if self._session.closed:
+                # Whatever arrived before the link closed has been read already.
+                raise EndOfStream
+            text = await to_thread.run_sync(lambda: self._session.read(timeout=0.2))
+            if text:
+                return text.encode("latin-1")
+
+    async def send(self, item: bytes) -> None:
+        await to_thread.run_sync(self._session.write, bytes(item))
+
+    async def send_eof(self) -> None:
+        pass
+
+    async def aclose(self) -> None:
+        await to_thread.run_sync(self._session.close)
+
+
+@dataclass(kw_only=True, config=_ARBITRARY)
+class BenchPodSerial(_PodChild):
+    """The DUT's UART console through the pod's LA channels (``uart_rx``/``uart_tx`` of the profile)."""
+
+    baudrate: Optional[int] = None
+
+    @classmethod
+    def client(cls) -> str:
+        return "jumpstarter_driver_pyserial.client.PySerialClient"
+
+    @exportstream
+    @asynccontextmanager
+    async def connect(self):
+        # latin-1 maps every byte to one character and back, so the stream stays binary-clean.
+        session = await to_thread.run_sync(
+            lambda: self._call(lambda bp: bp.open_uart(baud=self.baudrate, encoding="latin-1")))
+        self.logger.info("UART session open")
+        try:
+            async with _UartStream(session) as stream:
+                yield stream
+        finally:
+            self.logger.info("UART session closed")
+
+    @export
+    def close(self) -> None:  # PySerialClient may ask to force-close: sessions end with the stream
+        return None
+
+    @export
+    def set_dtr(self, value: bool) -> None:
+        raise NotImplementedError("the BenchPod UART has no DTR line")
+
+    @export
+    def set_rts(self, value: bool) -> None:
+        raise NotImplementedError("the BenchPod UART has no RTS line")
+
+
+def _image_suffix(head: bytes) -> str:
+    if head.startswith(b"\x7fELF"):
+        return ".elf"
+    if head.startswith(b":"):
+        return ".hex"
+    return ".bin"
+
+
+@dataclass(kw_only=True, config=_ARBITRARY)
+class BenchPodFlasher(FlasherInterface, _PodChild):
+    """Flash the DUT over SWD/JTAG through the pod's probe (pins from the wiring profile).
+
+    ``target`` is the OpenOCD target config (``target/stm32f4x.cfg``); empty means the wiring
+    profile's. A ``target`` passed to ``flash()`` overrides it for that call.
+    """
+
+    target: str = ""
+    load_address: str = ""
+
+    @export
+    async def flash(self, source, target: str | None = None):
+        fd, path = tempfile.mkstemp(prefix="benchpod-image-")
+        try:
+            head = b""
+            with os.fdopen(fd, "wb") as out:
+                async with self.resource(source) as res:
+                    async for chunk in res:
+                        if len(head) < 4:
+                            head += chunk[:4]
+                        out.write(chunk)
+            image = path + _image_suffix(head)
+            os.rename(path, image)
+            path = image
+            cfg = target or self.target
+
+            def run(bp):
+                kwargs: dict[str, Any] = {"file": path, "check": False}
+                if cfg:
+                    kwargs["target"] = cfg
+                if self.load_address:
+                    kwargs["load_address"] = self.load_address
+                return bp.flash(**kwargs)
+
+            result = await to_thread.run_sync(lambda: self._call(run))
+            if not result.ok:
+                tail = (result.stderr or result.stdout or "").strip().splitlines()[-5:]
+                raise RuntimeError("flash failed: " + (" | ".join(tail) or f"exit {result.returncode}"))
+            self.logger.info("flashed %s", os.path.basename(path))
+        finally:
+            if os.path.exists(path):
+                os.unlink(path)
+
+    @export
+    async def dump(self, target, partition: str | None = None):
+        raise NotImplementedError("reading the DUT's flash back is not supported yet")
+
+
+@dataclass(kw_only=True, config=_ARBITRARY)
+class BenchPodInstrument(_PodChild):
+    """What only a BenchPod has: analog in and out, the logic analyzer, GPIO and target reset."""
+
+    @classmethod
+    def client(cls) -> str:
+        return "jumpstarter_driver_benchpod.client.BenchPodInstrumentClient"
+
+    @export
+    def status(self) -> dict:
+        return _plain(self._call(lambda bp: bp.status()))
+
+    @export
+    def power_status(self) -> dict:
+        return _plain(self._call(lambda bp: bp.power_status()))
+
+    @export
+    def adc_read(self, source: str = "ext", range: str | None = None) -> dict:
+        return _plain(self._call(lambda bp: bp.adc_read(source, range=range)))
+
+    @export
+    def capture_adc(self, samples: int = 4096, sample_rate_hz: float | None = None,
+                    source: str | None = None) -> dict:
+        cap = self._call(lambda bp: bp.capture_adc(samples, sample_rate_hz=sample_rate_hz, source=source))
+        return {"sample_rate_hz": cap.sample_rate_hz, "source": cap.source, "range": cap.range,
+                "volts": list(cap.volts), "currents": list(cap.currents)}
+
+    @export
+    def capture_la(self, samples: int = 4096, sample_rate_hz: float | None = None) -> dict:
+        cap = self._call(lambda bp: bp.capture_la(samples, sample_rate_hz=sample_rate_hz))
+        # Words go as packed little-endian uint16 (base64): a JSON list of a million numbers
+        # would be slow, and Jumpstarter's value encoding turns ints into floats.
+        packed = array("H", cap.words)
+        if sys.byteorder != "little":
+            packed.byteswap()
+        return {"sample_rate_hz": cap.sample_rate_hz, "channels": cap.channels,
+                "truncated": cap.truncated, "words_u16le": base64.b64encode(packed.tobytes()).decode()}
+
+    @export
+    def generate(self, waveform: str = "sine", freq_hz: float = 1000.0, amplitude: float = 1.0,
+                 offset: float | None = None, dac_path: str | None = None) -> None:
+        self._call(lambda bp: bp.generate(waveform, freq_hz=freq_hz, amplitude=amplitude,
+                                          offset=offset, dac_path=dac_path))
+
+    @export
+    def dac_stop(self) -> None:
+        self._call(lambda bp: bp.dac_stop())
+
+    @export
+    def gpio_write(self, la: int | str, level: int) -> None:
+        self._call(lambda bp: bp.gpio(la, "output", level=int(level)))
+
+    @export
+    def gpio_read(self, la: int | str) -> int:
+        return int(self._call(lambda bp: bp.gpio(la, "input").read()))
+
+    @export
+    def gpio_release(self, la: int | str) -> None:
+        self._call(lambda bp: bp.release_gpio(la))
+
+    @export
+    def reset_target(self, pulse: float = 0.1) -> dict:
+        return _plain(self._call(lambda bp: bp.reset_target(pulse=pulse)))

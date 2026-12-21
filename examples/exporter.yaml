@@ -1,0 +1,19 @@
+apiVersion: jumpstarter.dev/v1alpha1
+kind: ExporterConfig
+metadata:
+  namespace: default
+  name: benchpod-bench
+endpoint: ""
+token: ""
+export:
+  benchpod:
+    type: jumpstarter_driver_benchpod.driver.BenchPod
+    config:
+      # host[:port], usb, usb:<pod name>, a pod name (mDNS) or embeddedci:<device>
+      connection: "usb"
+      # Optional: a wiring profile stored on the pod (default: the pod's default profile)
+      # wiring_profile: "nucleo-f446re"
+      # Optional overrides of the profile
+      # supply: "5v"
+      # flash_target: "target/stm32f4x.cfg"
+      # baudrate: 115200

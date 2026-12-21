@@ -1,0 +1,65 @@
+"""One BenchPod SDK connection shared by every child driver of a BenchPod in an exporter.
+
+The connection is opened on first use and closed when the Jumpstarter lease ends, so the pod's
+own lease (the one the web app, the cloud and ``benchpod ci`` respect) is held only while a
+Jumpstarter client is actually using the pod.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any, Optional
+
+from embeddedci import benchpod
+
+_log = logging.getLogger(__name__)
+
+
+class PodHandle:
+    """Lazily opened, thread-safe access to one :class:`embeddedci.benchpod.BenchPod`."""
+
+    def __init__(self, connection: Optional[str], *, wiring_profile: Optional[str] = None,
+                 wiring: Optional[str] = None, la_voltage: Optional[float] = None,
+                 lease_wait: float = 60.0, lease_purpose: str = "jumpstarter") -> None:
+        self.connection = connection
+        self.wiring_profile = wiring_profile
+        self.wiring = wiring
+        self.la_voltage = la_voltage
+        self.lease_wait = lease_wait
+        self.lease_purpose = lease_purpose
+        self._pod: Optional[benchpod.BenchPod] = None
+        # The SDK is synchronous and one pod connection is not meant for concurrent commands:
+        # every driver call goes through this lock.
+        self.lock = threading.RLock()
+
+    def get(self) -> benchpod.BenchPod:
+        with self.lock:
+            if self._pod is None:
+                kwargs: dict[str, Any] = {
+                    "lease_wait": self.lease_wait,
+                    "lease_purpose": self.lease_purpose,
+                }
+                if self.wiring_profile:
+                    kwargs["wiring_profile"] = self.wiring_profile
+                if self.wiring:
+                    kwargs["wiring"] = self.wiring
+                if self.la_voltage is not None:
+                    kwargs["la_voltage"] = self.la_voltage
+                _log.info("connecting to BenchPod %s", self.connection or "(default connection)")
+                self._pod = benchpod.BenchPod(self.connection, **kwargs)
+            return self._pod
+
+    @property
+    def connected(self) -> bool:
+        return self._pod is not None
+
+    def close(self) -> None:
+        with self.lock:
+            pod, self._pod = self._pod, None
+        if pod is not None:
+            _log.info("releasing BenchPod %s", self.connection or "(default connection)")
+            try:
+                pod.close()
+            except Exception as exc:  # never fail a lease teardown on a pod that went away
+                _log.warning("closing the BenchPod connection failed: %s", exc)

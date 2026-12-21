@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jumpstarter-driver-benchpod"
+version = "0.1.0"
+description = "Jumpstarter driver for the EmbeddedCI BenchPod: power, UART console, flashing and analog/logic instruments"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "EmbeddedCI" }]
+keywords = ["jumpstarter", "benchpod", "hardware-in-the-loop", "embedded", "testing"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    "embeddedci>=4.2",
+    "jumpstarter>=0.9,<0.10",
+    "jumpstarter-driver-composite>=0.9,<0.10",
+    "jumpstarter-driver-power>=0.9,<0.10",
+    "jumpstarter-driver-opendal>=0.9,<0.10",
+    "jumpstarter-driver-pyserial>=0.9,<0.10",
+    "anyio>=4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "jumpstarter-testing>=0.9,<0.10"]
+
+[project.urls]
+Homepage = "https://www.embeddedci.com/benchpod"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jumpstarter_driver_benchpod"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
