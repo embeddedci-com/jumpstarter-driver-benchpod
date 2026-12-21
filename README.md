@@ -119,7 +119,13 @@ None of this needs Kubernetes: Jumpstarter's local mode runs the exporter inside
 
 The driver runs the same in every Jumpstarter mode. Tested on a bench: local mode, direct mode
 (`jmp run --tls-grpc-listener` with TLS and a passphrase, client in a container on another
-network) and distributed mode (controller in Kubernetes).
+network) and distributed mode (controller in Kubernetes). The exporter also reaches the pod
+through the EmbeddedCI cloud (`connection: embeddedci:<device>`), so the exporter host need not be
+next to the pod; expect slower flashing that way (about 40 s for a 1.5 MB ELF).
+
+- **Console timing**: the pod opens its UART session when the client's stream starts, and the
+  client does not wait for it. Wait for output (a prompt) before resetting or powering the board
+  if the test needs its first lines; over a slow link the open takes a few hundred ms.
 
 - **Direct mode with TLS**: the client verifies the exporter's certificate against gRPC's
   roots, so with a self-signed certificate point it at that certificate:

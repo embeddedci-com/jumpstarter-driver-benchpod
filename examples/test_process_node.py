@@ -49,8 +49,16 @@ def test_power_reading(pod):
     assert 0.005 < reading.current < 0.5, "the NUCLEO draws tens of mA when running"
 
 
+def _console_ready(console):
+    """The pod opens the UART session when the stream starts, which over a slow link (the cloud)
+    can take longer than the client takes to send its next command. A prompt proves it is open."""
+    console.send("\r\n")
+    console.expect("\n> ", timeout=10)
+
+
 def test_reset_reboots(pod):
     with pod.serial.pexpect() as console:
+        _console_ready(console)
         pod.instrument.reset_target()
         console.expect("APP_OK", timeout=20)
 
@@ -58,7 +66,9 @@ def test_reset_reboots(pod):
 def test_la_sees_uart_traffic(pod):
     # The board prints its boot log right after reset: capture the UART line while it does.
     pod.instrument.reset_target()
-    cap = pod.instrument.capture_la(samples=200_000, sample_rate_hz=2e6)
+    # One second at 250 kHz (two samples per bit at 115200 baud) covers the boot log even when
+    # the capture starts a few hundred ms after the reset, as it does over the cloud.
+    cap = pod.instrument.capture_la(samples=250_000, sample_rate_hz=250e3)
     assert len(cap["words"]) > 0
     changing = [la for la in range(1, 15) if len(set(pod.instrument.la_channel(cap, la))) > 1]
     assert changing, "no LA channel toggled during the boot log"
@@ -71,6 +81,7 @@ def test_can_echo(pod):
     import can
 
     with pod.serial.pexpect() as console:
+        _console_ready(console)
         console.send("can init 500000\r\n")
         console.expect("\n> ", timeout=5)
         console.send("can echo on\r\n")
