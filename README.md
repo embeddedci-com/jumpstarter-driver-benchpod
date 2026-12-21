@@ -106,7 +106,7 @@ None of this needs Kubernetes: Jumpstarter's local mode runs the exporter inside
   (`go run ./cmd/benchsim -addr 127.0.0.1:18381 -wiring /tmp/sim-wiring.json`), then
   `BENCHPOD_SIM=127.0.0.1:18381 BENCHPOD_SIM_WIRING=/tmp/sim-wiring.json BENCHPOD_TLS=off pytest`.
 - **Real board**: [`examples/test_process_node.py`](examples/test_process_node.py) flashes a
-  NUCLEO-F446RE with the process-node example, boots it on the console, reads its power, resets it,
+  NUCLEO-F446RE with the [process-node example](https://github.com/embeddedci-com/examples/tree/main/process-node-stm32) (its README has the wiring), boots it on the console, reads its power, resets it,
   captures its UART on the logic analyzer, exchanges CAN frames with the board's CAN node
   (`can_term: true` in the exporter config) and checks the pod reports itself busy to other clients:
 
