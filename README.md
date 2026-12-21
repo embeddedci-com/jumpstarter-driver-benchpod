@@ -97,6 +97,8 @@ and other SDK users see the pod as busy instead of driving it at the same time.
 
 ## Testing
 
+Results and full output from a real board, in every mode: [docs/hardware-results.md](docs/hardware-results.md).
+
 None of this needs Kubernetes: Jumpstarter's local mode runs the exporter inside `jmp shell`.
 
 - **Unit tests** (no pod, no simulator): `pytest tests` runs power, console, flasher, CAN and
