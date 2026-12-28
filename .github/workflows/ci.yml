@@ -1,13 +1,18 @@
 name: Tests
 
-# Manual (and called by publish.yml): unit tests with a fake pod, then end-to-end tests against
+# On pull requests, manual, and called by publish.yml: unit tests with a fake pod, then end-to-end tests against
 # the BenchPod simulator (benchpod-sim's benchsim). Hardware tests live in examples/ and run on a bench.
 on:
+  pull_request:
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:

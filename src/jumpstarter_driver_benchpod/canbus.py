@@ -8,11 +8,14 @@ a :class:`can.BusABC` backed by the pod's FDCAN port through the BenchPod SDK.
 from __future__ import annotations
 
 import contextlib
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
 
 import can
+
+from .pod import LeaseEnded
 
 # How often an idle receive asks the pod for frames. The pod buffers received frames in its RX
 # ring, so polling decides latency, not whether a frame is seen.
@@ -23,14 +26,22 @@ class BenchPodCanBus(can.BusABC):
     """A python-can bus on the pod's CAN port, opened on first use.
 
     ``pod`` is a callable that runs a function with the connected SDK pod under its lock
-    (``fn(bp)``); the CAN port is configured when the first frame is sent or received, so an
-    exporter does not touch the pod until a client uses it.
+    (``pod(fn, epoch=None)`` calls ``fn(bp)``); the CAN port is configured when the first frame is
+    sent or received, so an exporter does not touch the pod until a client uses it.
+
+    ``epoch`` returns the pod handle's lease counter. A receive and a periodic send note it when
+    they start and pass it to ``pod``, which then refuses them once that lease has ended: without
+    it they would connect to the pod again and hold it after the lease.
     """
 
     def __init__(self, channel: Any = "benchpod", *, pod: Callable[..., Any],
+                 epoch: Callable[[], int] | None = None,
                  bitrate: int = 500_000, data_bitrate: int | None = None,
                  mode: str = "normal", term: bool = False, **kwargs: Any) -> None:
         self._pod = pod
+        self._epoch = epoch or (lambda: 0)
+        self._local = threading.local()  # .epoch: set in the thread of a periodic send
+        self._tasks: list[Any] = []
         self.channel = channel
         self.bitrate = int(bitrate)
         self.data_bitrate = int(data_bitrate) if data_bitrate is not None else None
@@ -51,7 +62,12 @@ class BenchPodCanBus(can.BusABC):
         return self._sdk_bus
 
     def release(self) -> None:
-        """Disable the pod's CAN port (if open). Called before the pod connection closes."""
+        """Stop periodic sends and disable the pod's CAN port (if open). Called before the pod
+        connection closes."""
+        tasks, self._tasks = self._tasks, []
+        for task in tasks:
+            with contextlib.suppress(Exception):
+                task.stop()
         bus, self._sdk_bus = self._sdk_bus, None
         if bus is not None:
             with contextlib.suppress(Exception):  # the connection may already be gone
@@ -61,14 +77,35 @@ class BenchPodCanBus(can.BusABC):
     def send(self, msg: can.Message, timeout: float | None = None) -> None:
         if msg.is_error_frame:
             raise can.CanOperationError("the BenchPod cannot send error frames")
+        if msg.is_fd and not self.data_bitrate:
+            raise can.CanOperationError("this bus is classic CAN: set can_data_bitrate in the exporter "
+                                        "configuration to send CAN FD frames")
         fd = msg.is_fd if self.data_bitrate else None
         brs = msg.bitrate_switch if fd else None
         data = bytes(msg.data or b"")
-        self._pod(lambda bp: self._bus(bp).write(msg.arbitration_id, data, ext=msg.is_extended_id,
-                                                 rtr=msg.is_remote_frame, fd=fd, brs=brs))
+        try:
+            self._pod(lambda bp: self._bus(bp).write(msg.arbitration_id, data, ext=msg.is_extended_id,
+                                                     rtr=msg.is_remote_frame, fd=fd, brs=brs),
+                      epoch=getattr(self._local, "epoch", None))
+        except LeaseEnded as exc:
+            raise can.CanOperationError(str(exc)) from exc
 
-    def _read_one(self) -> can.Message | None:
-        frames = self._pod(lambda bp: self._bus(bp).read(1))
+    def _send_periodic_internal(self, msgs, period, duration=None, autostart=True, modifier_callback=None):
+        # The task sends from its own thread for as long as it runs. Its sends carry the lease it
+        # was started in (the callback runs in that thread before each one), and release() stops it.
+        epoch = self._epoch()
+
+        def mark(msg: can.Message) -> None:
+            self._local.epoch = epoch
+            if modifier_callback is not None:
+                modifier_callback(msg)
+
+        task = super()._send_periodic_internal(msgs, period, duration, autostart, mark)
+        self._tasks = [t for t in self._tasks if not getattr(t, "stopped", False)] + [task]
+        return task
+
+    def _read_one(self, epoch: int | None = None) -> can.Message | None:
+        frames = self._pod(lambda bp: self._bus(bp).read(1), epoch=epoch)
         if not frames:
             return None
         f = frames[0]
@@ -79,8 +116,12 @@ class BenchPodCanBus(can.BusABC):
 
     def _recv_internal(self, timeout: float | None):
         deadline = None if timeout is None else time.monotonic() + timeout
+        epoch = self._epoch()
         while True:
-            msg = self._read_one()
+            try:
+                msg = self._read_one(epoch)
+            except LeaseEnded as exc:
+                raise can.CanOperationError(str(exc)) from exc
             if msg is not None:
                 return msg, False
             if deadline is not None and time.monotonic() >= deadline:

@@ -77,6 +77,7 @@ class BenchPod(Driver):
     la_voltage: float | None = None
     supply: str | None = None
     flash_target: str = ""
+    flash_load_address: str = ""
     baudrate: int | None = None
     lease_wait: float = 60.0
     can: bool = True
@@ -98,7 +99,8 @@ class BenchPod(Driver):
                              la_voltage=self.la_voltage, lease_wait=self.lease_wait)
         self.children.setdefault("power", BenchPodPower(pod=self.pod, supply=self.supply))
         self.children.setdefault("serial", BenchPodSerial(pod=self.pod, baudrate=self.baudrate))
-        self.children.setdefault("flasher", BenchPodFlasher(pod=self.pod, target=self.flash_target))
+        self.children.setdefault("flasher", BenchPodFlasher(
+            pod=self.pod, target=self.flash_target, load_address=self.flash_load_address))
         if self.can:
             self.children.setdefault("can", BenchPodCan(
                 pod=self.pod, bitrate=self.can_bitrate, data_bitrate=self.can_data_bitrate,
@@ -127,9 +129,10 @@ class BenchPod(Driver):
 class _PodChild(Driver):
     pod: Any = field(repr=False)
 
-    def _call(self, fn, *args, **kwargs):
+    def _call(self, fn, *, epoch: int | None = None):
+        """Run ``fn(bp)`` with the connected pod under its lock. ``epoch``: see PodHandle.get."""
         with self.pod.lock:
-            return fn(self.pod.get(), *args, **kwargs)
+            return fn(self.pod.get(epoch))
 
 
 @dataclass(kw_only=True, config=_ARBITRARY)
@@ -259,7 +262,8 @@ class BenchPodFlasher(FlasherInterface, _PodChild):
     """Flash the DUT over SWD/JTAG through the pod's probe (pins from the wiring profile).
 
     ``target`` is the OpenOCD target config (``target/stm32f4x.cfg``); empty means the wiring
-    profile's. A ``target`` passed to ``flash()`` overrides it for that call.
+    profile's. A ``target`` passed to ``flash()`` overrides it for that call. ``load_address`` is
+    where a raw ``.bin`` image goes (``0x08000000``); ``.elf`` and ``.hex`` carry their own.
     """
 
     target: str = ""
@@ -318,6 +322,7 @@ class BenchPodCan(Can, _PodChild):
     data_bitrate: int | None = None
     mode: CanMode = "normal"
     term: bool = False
+    _term_set: bool = field(default=False, init=False, repr=False)
 
     @classmethod
     def client(cls) -> str:
@@ -326,15 +331,31 @@ class BenchPodCan(Can, _PodChild):
     def __post_init__(self):
         # Skip Can.__post_init__: it would open a python-can interface by name.
         Driver.__post_init__(self)
-        self.bus = BenchPodCanBus(self.channel, pod=self._call, bitrate=self.bitrate,
-                                  data_bitrate=self.data_bitrate, mode=self.mode, term=self.term)
-        self.pod.on_close.append(self.bus.release)
+        self.bus = BenchPodCanBus(self.channel, pod=self._call, epoch=lambda: self.pod.epoch,
+                                  bitrate=self.bitrate, data_bitrate=self.data_bitrate, mode=self.mode,
+                                  term=self.term)
+        self.pod.on_close.append(self._lease_end)
+
+    def _lease_end(self) -> None:
+        """Stop periodic sends, switch the CAN port off and put the termination back: the next
+        lease starts from the configured ``term``, with the relay out until it opens the port."""
+        bus = cast(BenchPodCanBus, self.bus)
+        switched, self._term_set = self._term_set, False
+        bus.term = self.term
+        try:
+            bus.release()
+        finally:
+            if switched:
+                # The pod drops the termination with the port, but not when the port was never opened.
+                self._call(lambda bp: bp.can_term(False))
 
     @export
     def term_set(self, on: bool) -> None:
-        """Switch the pod's 120 Ohm termination in or out (also while the port is closed)."""
-        cast(BenchPodCanBus, self.bus).term = bool(on)
+        """Switch the pod's 120 Ohm termination in or out (also while the port is closed), until
+        the lease ends."""
         self._call(lambda bp: bp.can_term(bool(on)))
+        cast(BenchPodCanBus, self.bus).term = bool(on)
+        self._term_set = True
 
     @export
     def status(self) -> dict:

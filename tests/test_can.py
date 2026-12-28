@@ -63,11 +63,7 @@ def served():
     fake = LoopbackPod()
     drv = BenchPod(connection="fake", can_mode="internal", can_bitrate=250_000)
 
-    def get():
-        drv.pod._pod = fake  # as a real connection: close() then runs the close hooks
-        return fake
-
-    drv.pod.get = get
+    drv.pod.connect = lambda *a, **kw: fake
     with serve(drv) as client:
         yield client, fake, drv
 

@@ -133,9 +133,6 @@ class FakePod:
         self._log("reset_target", pulse)
         return {"pulse": pulse}
 
-    def get_la_voltage(self):
-        return SimpleNamespace(voltage=3.3)
-
     def close(self):
         self._log("close")
 
@@ -145,11 +142,7 @@ def served():
     fake = FakePod()
     drv = BenchPod(connection="fake", can=False)
 
-    def get():
-        drv.pod._pod = fake
-        return fake
-
-    drv.pod.get = get
+    drv.pod.connect = lambda *a, **kw: fake
     with serve(drv) as client:
         yield client, fake, drv
 
@@ -210,7 +203,7 @@ async def test_cancelled_console_is_closed(anyio_backend):
     """A client that goes away cancels the stream; the pod's UART must be freed all the same."""
     fake = FakePod()
     drv = BenchPod(connection="fake", can=False)
-    drv.pod.get = lambda: fake
+    drv.pod.connect = lambda *a, **kw: fake
     serial = drv.children["serial"]
     assert isinstance(serial, BenchPodSerial)
     opened = anyio.Event()
