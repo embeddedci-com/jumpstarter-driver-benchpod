@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1
+
+- Changed: the I/O voltage is selected by the BenchPod SDK, not by the driver. The driver used to set
+  the wiring profile's voltage on every connect, also for a status read, and without the SDK's
+  checks. Needs `embeddedci` 4.2.1 or later.
+- Fixed: a CAN receive without a timeout, or a periodic send, that was still running when a lease
+  ended connected to the pod again and kept it busy. Both now end with the lease.
+- Fixed: termination switched with `set_termination` lasted into later leases, and stayed switched in
+  when the CAN port was never opened. It now goes back to `can_term` when the lease ends.
+- Fixed: a CAN FD frame sent on a classic CAN bus went out as a classic frame. It is now refused.
+- Added: `flash_load_address` in the exporter configuration, for raw `.bin` images.
+- Tests run on pull requests, and cover one lease after another.
+
 ## 0.3.0
 
 - Changed: `instrument.status()` is now `instrument.pod_status()`. The old name hid Jumpstarter's own

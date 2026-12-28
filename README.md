@@ -54,16 +54,17 @@ export:
 | `connection` | the SDK's default | `host[:port]`, `usb`, `usb:<pod name>`, a pod name found over mDNS, or `embeddedci:<device>` (EmbeddedCI cloud). |
 | `wiring_profile` | the pod's default profile | A wiring profile stored on the pod: LA channels, I/O voltage, supply, UART baud rate, SWD target. |
 | `wiring` | unset | A wiring profile file on the exporter host instead of a stored profile. |
-| `la_voltage` | the profile's | The board's I/O voltage in volts. Without it, the profile's voltage is selected on connect when the pod has none. |
+| `la_voltage` | the profile's | The board's I/O voltage in volts. Without it, the BenchPod SDK selects the profile's voltage when the pod has none: on connect for the pod's default profile, else before the first operation that uses the LA pins. |
 | `supply` | the profile's | Target supply for `power`, for example `5v`. |
 | `flash_target` | the profile's | OpenOCD target for `flasher`, for example `target/stm32f4x.cfg`. |
+| `flash_load_address` | `0` | Where a raw `.bin` image is written, for example `0x08000000`. `.elf` and `.hex` images carry their own addresses. |
 | `baudrate` | the profile's | UART baud rate for `serial`. |
 | `lease_wait` | `60` | Seconds to wait for the pod's own lease when another user holds it. |
 | `can` | `true` | Add the `can` child. |
 | `can_bitrate` | `500000` | CAN nominal bit rate. |
 | `can_data_bitrate` | unset | CAN FD data-phase bit rate; unset is classic CAN. |
 | `can_mode` | `normal` | `normal`, `listen`, or a loopback for a self-test without a bus (`internal`, `external`). |
-| `can_term` | `false` | The pod's switchable 120 Ohm termination. |
+| `can_term` | `false` | The pod's switchable 120 Ohm termination. A client can switch it for its own lease with `set_termination`. |
 
 With Jumpstarter 0.10 or later, `jmp driver schema BenchPod` prints the same as JSON Schema.
 
@@ -92,11 +93,12 @@ bus = client.benchpod.can
 bus.send(can.Message(arbitration_id=0x7DF, data=[0x02, 0x01, 0x0C], is_extended_id=False))
 reply = bus.recv(timeout=1.0)
 stack = isotp.CanStack(bus, address=isotp.Address(isotp.AddressingMode.Normal_11bits, txid=0x7E0, rxid=0x7E8))
-bus.set_termination(True)          # the pod's 120 Ohm
+bus.set_termination(True)          # the pod's 120 Ohm, until the lease ends
 print(bus.can_status())            # error counters, bus-off
 ```
 
-The CAN port is configured on the first frame and switched off when the lease ends.
+The CAN port is configured on the first frame and switched off when the lease ends. A CAN FD frame
+sent on a classic CAN bus (no `can_data_bitrate`) is refused with an error.
 
 From a `jmp shell`: `j benchpod power on`, `j benchpod serial pipe`,
 `j benchpod flasher flash firmware.elf`, `j benchpod instrument adc-read`.
@@ -108,8 +110,9 @@ ends. While connected it holds the pod's own lease, so the BenchPod web app, the
 and other SDK users see the pod as busy instead of driving it at the same time.
 
 When the lease ends the driver closes the console and the CAN port, stops a waveform it started and
-releases the GPIO pins it claimed. A stopped DAC output holds its last voltage; it does not return to
-0 V. Target power stays as the client left it.
+releases the GPIO pins it claimed. Periodic CAN sends stop, a CAN receive that is still waiting ends
+with an error, and the CAN termination goes back to `can_term` for the next lease. A stopped DAC
+output holds its last voltage; it does not return to 0 V. Target power stays as the client left it.
 
 ## Testing
 

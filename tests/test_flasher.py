@@ -28,7 +28,7 @@ class FakePod:
 
 def _served(fake, **config):
     drv = BenchPod(connection="fake", **config)
-    drv.pod.get = lambda: fake
+    drv.pod.connect = lambda *a, **kw: fake
     return serve(drv)
 
 
@@ -48,6 +48,17 @@ def test_flash_sends_file(tmp_path):
     assert call["suffix"] == ".elf"
     assert call["target"] == "target/stm32f4x.cfg"
     assert not os.path.exists(call["file"])  # the temporary image is removed
+
+
+def test_flash_load_address(tmp_path):
+    """A raw image goes where the exporter configuration says."""
+    image = tmp_path / "fw.bin"
+    image.write_bytes(b"\x00\x20" + bytes(100))
+    fake = FakePod()
+    with _served(fake, flash_load_address="0x08000000") as client:
+        client.flasher.flash(str(image))
+    (call,) = fake.calls
+    assert call["suffix"] == ".bin" and call["load_address"] == "0x08000000"
 
 
 def test_flash_failure_raises(tmp_path):

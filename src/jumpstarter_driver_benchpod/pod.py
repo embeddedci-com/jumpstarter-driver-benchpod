@@ -17,19 +17,8 @@ from embeddedci import benchpod
 _log = logging.getLogger(__name__)
 
 
-def _apply_profile_voltage(pod: benchpod.BenchPod) -> None:
-    """Select the wiring profile's I/O voltage when the pod has none, as the BenchPod MCP server
-    does on connect. The SDK applies it only at power_on, and the pod refuses UART, flashing and
-    captures until one is set: a console opened before power-on would fail."""
-    mv = getattr(pod.wiring, "la_mv", None)
-    if not mv:
-        return
-    try:
-        if pod.get_la_voltage().voltage is None:
-            _log.info("selecting the wiring profile's I/O voltage, %.1f V", mv / 1000)
-            pod.set_la_voltage(mv / 1000)
-    except Exception as exc:  # noqa: BLE001 - the call that needs it reports the pod's own error
-        _log.warning("could not select the profile's I/O voltage: %s", exc)
+class LeaseEnded(RuntimeError):
+    """An operation of an earlier Jumpstarter lease tried to use the pod after that lease ended."""
 
 
 class PodHandle:
@@ -45,14 +34,23 @@ class PodHandle:
         self.lease_wait = lease_wait
         self.lease_purpose = lease_purpose
         self._pod: benchpod.BenchPod | None = None
+        # What opens the connection: the SDK's BenchPod (tests put a fake pod here).
+        self.connect: Callable[..., Any] = benchpod.BenchPod
+        # Counts lease ends. A long-running operation (a CAN receive, a periodic send) notes it
+        # when it starts and passes it to get(), so it cannot reconnect after its lease ended.
+        self.epoch = 0
         # Called (with the connection still open) before it closes, to stop open sessions.
         self.on_close: list[Callable[[], None]] = []
         # The SDK is synchronous and one pod connection is not meant for concurrent commands:
         # every driver call goes through this lock.
         self.lock = threading.RLock()
 
-    def get(self) -> benchpod.BenchPod:
+    def get(self, epoch: int | None = None) -> benchpod.BenchPod:
+        """The connected pod. With ``epoch`` (the value of :attr:`epoch` when the caller's
+        operation started): raise :class:`LeaseEnded` instead when a lease ended since."""
         with self.lock:
+            if epoch is not None and epoch != self.epoch:
+                raise LeaseEnded("the lease this operation belongs to has ended")
             if self._pod is None:
                 kwargs: dict[str, Any] = {
                     "lease_wait": self.lease_wait,
@@ -65,10 +63,9 @@ class PodHandle:
                 if self.la_voltage is not None:
                     kwargs["la_voltage"] = self.la_voltage
                 _log.info("connecting to BenchPod %s", self.connection or "(default connection)")
-                pod = benchpod.BenchPod(self.connection, **kwargs)
-                if self.la_voltage is None:
-                    _apply_profile_voltage(pod)
-                self._pod = pod
+                # The SDK selects the I/O voltage itself: la_voltage when given, else the wiring
+                # profile's, on connect or before the first operation that uses the LA pins.
+                self._pod = self.connect(self.connection, **kwargs)
             return self._pod
 
     @property
@@ -84,6 +81,7 @@ class PodHandle:
                     except Exception as exc:  # noqa: BLE001 - release the pod whatever a hook did
                         _log.warning("stopping a session before release failed: %s", exc)
             pod, self._pod = self._pod, None
+            self.epoch += 1
         if pod is not None:
             _log.info("releasing BenchPod %s", self.connection or "(default connection)")
             try:
