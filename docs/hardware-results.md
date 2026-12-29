@@ -48,6 +48,24 @@ Cleanup was checked on the pod as well, the last two with the driver's lease-end
 | Lease ends with a GPIO pin driven | pin still driven | pin released |
 | Lease ends with a 2 Hz sine playing (read by the board's ADC) | still swings 0.5 to 1.5 V in the next lease | stopped, holds its last level |
 
+## Driver 0.3.1
+
+Rerun on 2026-12-28 in local mode over USB with Jumpstarter 0.9.0, embeddedci SDK 4.2.4 and pod
+firmware 4.2.7, on the same bench: 7 passed in 13 s. The exporter used a stored wiring profile that
+is not the pod's default (`wiring_profile`). Jumpstarter 0.10, and the cloud, direct and distributed
+modes were not rerun.
+
+The changes of 0.3.1 were checked on the pod as well:
+
+| Case | Result |
+|---|---|
+| Pod restarted (no I/O voltage), then a status read through the driver | I/O voltage still not selected |
+| Console opened before power-on, on that pod | board boots on the console; the SDK selected the profile's 3.3 V |
+| Termination switched in with the CAN port closed, lease ends | termination out, pod free for another client |
+| Lease ends with a CAN receive without a timeout waiting | the receive ends with an error; the driver does not connect again; pod free |
+| Lease ends with a periodic CAN send running | the send stops; CAN port off; the driver does not connect again; pod free |
+| Next lease sends a frame (`can_term: true`) | CAN port on with termination in |
+
 ## Local mode, USB
 
 ```
