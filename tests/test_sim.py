@@ -21,7 +21,9 @@ pytestmark = pytest.mark.skipif(not SIM or not WIRING, reason="set BENCHPOD_SIM 
 
 @pytest.fixture
 def pod():
-    with serve(BenchPod(connection=SIM, wiring=WIRING, lease_wait=5)) as client:
+    # la_voltage: the simulator stores no wiring profiles, and on such a pod the SDK does not select
+    # the profile file's I/O voltage before the first console; a real pod (firmware 4.0+) has the store.
+    with serve(BenchPod(connection=SIM, wiring=WIRING, la_voltage=3.3, lease_wait=5)) as client:
         yield client
         with contextlib.suppress(Exception):
             client.power.off()
